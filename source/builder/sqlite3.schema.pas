@@ -88,6 +88,13 @@ type
     { Clear columns list. }
     procedure Clear;
   private
+    type
+      TColumnOption = (OPTION_AUTOINCREMENT, OPTION_PRIMARYKEY, OPTION_NOTNULL,
+        OPTION_UNIQUE);
+    function AddColumn (AColumnName : String; AType : TDataType) : 
+      TSQLite3Schema;
+    function SetLastOption (AOption : TColumnOption) : TSQLite3Schema;
+  private
     FColumns : TColumnsList;
   public
     { Get schema columns list. }
@@ -114,140 +121,91 @@ begin
   FColumns.Clear;
 end;
 
-function TSQLite3Schema.Id (AColumnName : String) : TSQLite3Schema;
+function TSQLite3Schema.AddColumn (AColumnName : String; AType : TDataType) :
+  TSQLite3Schema;
 var
   Column : TColumnItem;
 begin
   Column.Column_Name := AColumnName;
-  Column.Column_Type := SQLITE_INTEGER;
-  
-  Column.Option_AutoIncrement := True;
-  Column.Option_PrimaryKey := True;
+  Column.Column_Type := AType;
+  Column.Option_AutoIncrement := False;
+  Column.Option_PrimaryKey := False;
   Column.Option_NotNull := False;
   Column.Option_Unique := False;
-
   FColumns.Append(Column);
   Result := Self;
+end;
+
+function TSQLite3Schema.SetLastOption (AOption : TColumnOption) : 
+  TSQLite3Schema;
+var
+  Iterator : TColumnsList.TIterator;
+  Column : TColumnItem;
+begin
+  Result := Self;
+  if FColumns.IsEmpty then
+    Exit;
+
+  Iterator := FColumns.LastEntry;
+  try
+    Column := Iterator.Value;
+    case AOption of
+      OPTION_AUTOINCREMENT : Column.Option_AutoIncrement := True;
+      OPTION_PRIMARYKEY :    Column.Option_PrimaryKey := True;
+      OPTION_NOTNULL :       Column.Option_NotNull := True;
+      OPTION_UNIQUE :        Column.Option_Unique := True;
+    end;
+    Iterator.Value := Column;
+  finally
+    Iterator.Free;
+  end;
+end;
+
+function TSQLite3Schema.Id (AColumnName : String) : TSQLite3Schema;
+begin
+  AddColumn(AColumnName, SQLITE_INTEGER);
+  SetLastOption(OPTION_PRIMARYKEY);
+  Result := SetLastOption(OPTION_AUTOINCREMENT);
 end;
 
 function TSQLite3Schema.Float (AColumnName : String) : TSQLite3Schema;
-var
-  Column : TColumnItem;
 begin
-  Column.Column_Name := AColumnName;
-  Column.Column_Type := SQLITE_FLOAT;
-  
-  Column.Option_AutoIncrement := False;
-  Column.Option_PrimaryKey := False;
-  Column.Option_NotNull := False;
-  Column.Option_Unique := False;
-
-  FColumns.Append(Column);
-  Result := Self;
+  Result := AddColumn(AColumnName, SQLITE_FLOAT);
 end;
 
 function TSQLite3Schema.Integer (AColumnName : String) : TSQLite3Schema;
-var
-  Column : TColumnItem;
 begin
-  Column.Column_Name := AColumnName;
-  Column.Column_Type := SQLITE_INTEGER;
-  
-  Column.Option_AutoIncrement := False;
-  Column.Option_PrimaryKey := False;
-  Column.Option_NotNull := False;
-  Column.Option_Unique := False;
-
-  FColumns.Append(Column);
-  Result := Self;
+  Result := AddColumn(AColumnName, SQLITE_INTEGER);
 end;
 
 function TSQLite3Schema.Text (AColumnName : String) : TSQLite3Schema;
-var
-  Column : TColumnItem;
 begin
-  Column.Column_Name := AColumnName;
-  Column.Column_Type := SQLITE_TEXT;
-  
-  Column.Option_AutoIncrement := False;
-  Column.Option_PrimaryKey := False;
-  Column.Option_NotNull := False;
-  Column.Option_Unique := False;
-
-  FColumns.Append(Column);
-  Result := Self;
+  Result := AddColumn(AColumnName, SQLITE_TEXT);
 end;
 
 function TSQLite3Schema.Blob (AColumnName : String) : TSQLite3Schema;
-var
-  Column : TColumnItem;
 begin
-  Column.Column_Name := AColumnName;
-  Column.Column_Type := SQLITE_BLOB;
-  
-  Column.Option_AutoIncrement := False;
-  Column.Option_PrimaryKey := False;
-  Column.Option_NotNull := False;
-  Column.Option_Unique := False;
-
-  FColumns.Append(Column);
-  Result := Self;
+  Result := AddColumn(AColumnName, SQLITE_BLOB);
 end;
 
 function TSQLite3Schema.Autoincrement : TSQLite3Schema;
-var
-  Column : TColumnItem;
 begin
-  if FColumns.LastEntry.HasValue then
-  begin
-    Column := FColumns.LastEntry.Value;
-    Column.Option_AutoIncrement := True;
-    FColumns.LastEntry.Value := Column;    
-  end; 
-
-  Result := Self; 
+  Result := SetLastOption(OPTION_AUTOINCREMENT);
 end;
 
 function TSQLite3Schema.NotNull : TSQLite3Schema;
-var
-  Column : TColumnItem;
 begin
-  if FColumns.LastEntry.HasValue then
-  begin
-    Column := FColumns.LastEntry.Value;
-    Column.Option_NotNull := True;
-    FColumns.LastEntry.Value := Column;    
-  end; 
-
-  Result := Self; 
+  Result := SetLastOption(OPTION_NOTNULL);
 end;
 
 function TSQLite3Schema.Unique : TSQLite3Schema;
-var
-  Column : TColumnItem;
 begin
-  if FColumns.LastEntry.HasValue then
-  begin
-    Column := FColumns.LastEntry.Value;
-    Column.Option_Unique := True;
-    FColumns.LastEntry.Value := Column;   
-  end; 
-
-  Result := Self;
+  Result := SetLastOption(OPTION_UNIQUE);
 end;
 
 function TSQLite3Schema.PrimaryKey : TSQLite3Schema;
-var
-  Column : TColumnItem;
 begin
-  if FColumns.LastEntry.HasValue then
-  begin
-    Column := FColumns.LastEntry.Value;
-    Column.Option_PrimaryKey := True;
-    FColumns.LastEntry.Value := Column;   
-  end; 
-
-  Result := Self;
+  Result := SetLastOption(OPTION_PRIMARYKEY);
 end;
 
 end.

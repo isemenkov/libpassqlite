@@ -14,6 +14,8 @@ uses
     '..\libpasc-algorithms\source\container.memorybuffer.pas',
 
   sqlite3.code in '..\source\sqlite3\sqlite3.code.pas',
+  sqlite3.owned in '..\source\sqlite3\sqlite3.owned.pas',
+  sqlite3.text in '..\source\sqlite3\sqlite3.text.pas',
   utils.errorsstack in '..\pascalutils\source\utils.errorsstack.pas',
   sqlite3.errors_stack in '..\source\sqlite3\sqlite3.errors_stack.pas',
   libpassqlite in '..\source\libpassqlite.pas',
@@ -35,7 +37,8 @@ uses
 
   rawbindings_testcase in '..\unit-tests\rawbindings_testcase.pas',
   database_testcase in '..\unit-tests\database_testcase.pas',
-  builder_testcase in '..\unit-tests\builder_testcase.pas';
+  builder_testcase in '..\unit-tests\builder_testcase.pas',
+  regressions_testcase in '..\unit-tests\regressions_testcase.pas';
 
 {$R *.RES}
 

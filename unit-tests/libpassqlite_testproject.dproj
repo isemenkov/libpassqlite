@@ -99,6 +99,8 @@
         <DCCReference Include="..\libpasc-algorithms\source\container.list.pas"/>
         <DCCReference Include="..\libpasc-algorithms\source\container.memorybuffer.pas"/>
         <DCCReference Include="..\source\sqlite3\sqlite3.code.pas"/>
+        <DCCReference Include="..\source\sqlite3\sqlite3.owned.pas"/>
+        <DCCReference Include="..\source\sqlite3\sqlite3.text.pas"/>
         <DCCReference Include="..\pascalutils\source\utils.errorsstack.pas"/>
         <DCCReference Include="..\source\sqlite3\sqlite3.errors_stack.pas"/>
         <DCCReference Include="..\source\libpassqlite.pas"/>
@@ -119,6 +121,7 @@
         <DCCReference Include="rawbindings_testcase.pas"/>
         <DCCReference Include="database_testcase.pas"/>
         <DCCReference Include="builder_testcase.pas"/>
+        <DCCReference Include="regressions_testcase.pas"/>
         <BuildConfiguration Include="Release">
             <Key>Cfg_2</Key>
             <CfgParent>Base</CfgParent>

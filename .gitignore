@@ -82,3 +82,8 @@ lib/
 *.app/
 
 wiki/
+
+# test and benchmark binaries
+unit-tests/libpassqlite_testproject
+benchmarks/libpassqlite_benchmark
+unit-tests/*.db

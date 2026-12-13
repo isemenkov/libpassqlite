@@ -12,9 +12,6 @@ uses
   testregistry{$ELSE}, TestFramework{$ENDIF};
 
 type
-  PByteArray = ^TByteArray;
-  TByteArray = array of Byte;
-
   { TSQLite3BuilderTestCase }
   TSQLite3BuilderTestCase = class(TTestCase)
   public
@@ -94,6 +91,7 @@ begin
     builder.Table('test_table').HasColumn('txt'));
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test4.db'));
 
@@ -157,6 +155,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 1);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test5.db'));
 
@@ -264,6 +263,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 3);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test6.db'));
 
@@ -349,6 +349,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 3);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test7.db'));
 
@@ -458,6 +459,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 5);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test8.db'));
 
@@ -487,6 +489,8 @@ begin
     not builder.Table('test_table').CheckSchema(schema2));
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
+  FreeAndNil(schema2);
 
   AssertTrue('Database file not exists', FileExists('test9.db'));
 
@@ -551,6 +555,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 1);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test10.db'));
 
@@ -659,6 +664,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 1);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test11.db'));
 
@@ -758,6 +764,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 4);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test12.db'));
 
@@ -909,6 +916,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 4);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test13.db'));
 
@@ -921,7 +929,7 @@ var
   builder : TSQLite3Builder;
   inserted_rows : Integer;
   buffer : TMemoryBuffer;
-  ptr : TByteArray;
+  ptr : SysUtils.PByteArray;
   row : TSQLite3ResultRow;
   counter, i : Integer;
   blob : TSQLite3ResultRow.TBlobBuffer;
@@ -940,13 +948,13 @@ begin
   FreeAndNil(schema);
 
   buffer := TMemoryBuffer.Create;
-  buffer.GetAppendBuffer(200);
-  buffer.SetBufferAllocSize(200);
+  buffer.SetBufferDataSize(200);
+  FillChar(buffer.GetBufferData^, 200, 0);
 
-  ptr := TByteArray(buffer.GetBufferData);
-  ptr[2] := $FF;
-  ptr[99] := $AB;
-  ptr[197] := $FF;
+  ptr := SysUtils.PByteArray(buffer.GetBufferData);
+  ptr^[2] := $FF;
+  ptr^[99] := $AB;
+  ptr^[197] := $FF;
 
   inserted_rows := 0;
   inserted_rows := builder.Table('test_table').Insert
@@ -989,6 +997,8 @@ begin
     end;
   end;
   FreeAndNil(builder);
+  FreeAndNil(buffer);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test14.db'));
 
@@ -1110,6 +1120,7 @@ begin
   AssertTrue('Database selected rows count is not correct', counter = 0);
 
   FreeAndNil(builder);
+  FreeAndNil(schema);
 
   AssertTrue('Database file not exists', FileExists('test15.db'));
 

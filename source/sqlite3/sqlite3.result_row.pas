@@ -34,8 +34,8 @@ unit sqlite3.result_row;
 interface
 
 uses
-  SysUtils, libpassqlite, sqlite3.errors_stack, container.sortedarray,
-  utils.pair, utils.functor, utils.api.cstring;
+  SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.owned,
+  sqlite3.text;
 
 type
   { Fundamental database column datatypes. }
@@ -50,11 +50,12 @@ type
   TByteArray = array of Byte;
 
   { SQLite3 database query result collection row. }
-  TSQLite3ResultRow = class
+  TSQLite3ResultRow = class(TSQLite3Owned)
   public
     type
-      { Blob data wrapper. }
-      TBlobBuffer = class
+      { Blob data wrapper. The buffer is owned by the row and points to SQLite 
+        memory, it is valid only until the iterator moves to the next row. }
+      TBlobBuffer = class(TSQLite3Owned)
       public
         { Returns the length of the valid data in the buffer. }
         function GetBufferDataSize : Int64;
@@ -72,15 +73,15 @@ type
         { Returns true if the buffer contains no data. }
         function IsEmpty : Boolean;
       protected
-        constructor Create(const APtr : Pointer; ASize : Int64);
+        constructor Create(const APtr : Pointer; ASize : Int64; AOwner :
+          TSQLite3Owned);
       protected
         FPtr : Pointer;
         FSize : Int64;
       end;
   public
     constructor Create (AErrorsStack : PSQL3LiteErrorsStack; AStatementHandle :
-      psqlite3_stmt);
-    destructor Destroy; override;
+      psqlite3_stmt; AOwner : TSQLite3Owned = nil);
 
     { Return the number of columns in the result set. }
     function ColumnCount : Integer;
@@ -110,18 +111,17 @@ type
     { Check if column values is null. }
     function IsNull (AColumnIndex : Integer) : Boolean; overload;
     function IsNull (AColumnName : String) : Boolean; overload;
-  private
-    type
-      TColumnData = {$IFDEF FPC}type specialize{$ENDIF} TPair<String, Integer>;
-      TColumnsList = {$IFDEF FPC}type specialize{$ENDIF} 
-        TSortedArray<TColumnData,
-        {$IFDEF FPC}specialize{$ENDIF}TPairKeyCompareFunctorString<Integer>>;
 
+    { Free blob buffers that point to the current row data. }
+    procedure Invalidate;
+  private
     function GetColumnIndex (AColumnName : String) : Integer;
+    function GetBlob (AColumnIndex : Integer) : TBlobBuffer;
   private
     FErrorsStack : PSQL3LiteErrorsStack;
     FStatementHandle : psqlite3_stmt;
-    FColumnsList : TColumnsList; 
+    FColumns : array of String;
+    FColumnsLoaded : Boolean;
   end;
 
 implementation
@@ -129,8 +129,9 @@ implementation
 { TSQLite3ResultRow.TBlobBuffer }
 
 constructor TSQLite3ResultRow.TBlobBuffer.Create (const APtr : Pointer; ASize : 
-  Int64);
+  Int64; AOwner : TSQLite3Owned);
 begin
+  inherited Create(AOwner);
   FPtr := APtr;
   FSize := ASize;
 end;
@@ -152,36 +153,36 @@ end;
 
 function TSQLite3ResultRow.TBlobBuffer.GetBufferByte (AOffset : Int64) : Byte;
 begin
-  if AOffset > FSize then
+  if (AOffset < 0) or (AOffset >= FSize) then
     Exit($0);
 
-  Result := TByteArray(FPtr)[AOffset];
+  Result := PByte(NativeUInt(FPtr) + NativeUInt(AOffset))^;
 end;
 
 function TSQLite3ResultRow.TBlobBuffer.GetBufferBytesRange (AOffset : Int64; 
   ASize : Int64) : TByteArray;
 begin
-  if (AOffset >= FSize) or (AOffset + ASize > FSize) then
+  if (AOffset < 0) or (ASize <= 0) or (AOffset + ASize > FSize) then
     Exit(nil);
 
   SetLength(Result, ASize);
-  Move(FPtr, Result, ASize);
+  Move(PByte(NativeUInt(FPtr) + NativeUInt(AOffset))^, Result[0], ASize);
 end;
 
 { TSQLite3ResultRow }
 
 constructor TSQLite3ResultRow.Create(AErrorsStack : PSQL3LiteErrorsStack;
-  AStatementHandle : psqlite3_stmt);
+  AStatementHandle : psqlite3_stmt; AOwner : TSQLite3Owned);
 begin
+  inherited Create(AOwner);
   FErrorsStack := AErrorsStack;
   FStatementHandle := AStatementHandle;
-  FColumnsList := TColumnsList.Create;
+  FColumnsLoaded := False;
 end; 
 
-destructor TSQLite3ResultRow.Destroy;
+procedure TSQLite3ResultRow.Invalidate;
 begin
-  FreeAndNil(FColumnsList);
-  inherited Destroy;
+  FreeChildren;
 end;
 
 function TSQLite3ResultRow.ColumnCount : Integer;
@@ -190,8 +191,13 @@ begin
 end;
 
 function TSQLite3ResultRow.ColumnName (AIndex : Integer) : String;
+var
+  Name : PAnsiChar;
 begin
-  Result := String(sqlite3_column_name(FStatementHandle, AIndex));
+  Name := sqlite3_column_name(FStatementHandle, AIndex);
+  if Name = nil then
+    Exit('');
+  Result := FromSQLiteText(Name, StrLen(Name));
 end;
 
 function TSQLite3ResultRow.ColumnType (AIndex : Integer) : TDataType;
@@ -206,8 +212,7 @@ end;
 
 function TSQLite3ResultRow.GetDoubleValue (AColumnName : String) : Double;
 begin
-  Result := sqlite3_column_double(FStatementHandle, 
-    GetColumnIndex(AColumnName));
+  Result := GetDoubleValue(GetColumnIndex(AColumnName));
 end; 
 
 function TSQLite3ResultRow.GetIntegerValue (AColumnIndex : Integer) : Integer;
@@ -217,7 +222,7 @@ end;
 
 function TSQLite3ResultRow.GetIntegerValue (AColumnName : String) : Integer;
 begin
-  Result := sqlite3_column_int(FStatementHandle, GetColumnIndex(AColumnName));
+  Result := GetIntegerValue(GetColumnIndex(AColumnName));
 end;
 
 function TSQLite3ResultRow.GetInt64Value (AColumnIndex : Integer) : Int64;
@@ -227,32 +232,40 @@ end;
 
 function TSQLite3ResultRow.GetInt64Value (AColumnName : String) : Int64;
 begin
-  Result := sqlite3_column_int64(FStatementHandle, GetColumnIndex(AColumnName));
+  Result := GetInt64Value(GetColumnIndex(AColumnName));
 end;
 
 function TSQLite3ResultRow.GetStringValue (AColumnIndex : Integer) : String;
+var
+  Text : PAnsiChar;
 begin
-  Result := API.CString.Create(PAnsiChar(sqlite3_column_text(FStatementHandle,
-    AColumnIndex))).ToString;
+  Text := PAnsiChar(sqlite3_column_text(FStatementHandle, AColumnIndex));
+  Result := FromSQLiteText(Text, sqlite3_column_bytes(FStatementHandle,
+    AColumnIndex));
 end;
 
 function TSQLite3ResultRow.GetStringValue (AColumnName : String) : String;
 begin
-  Result := API.CString.Create(PAnsiChar(sqlite3_column_text(FStatementHandle,
-     GetColumnIndex(AColumnName)))).ToString;
+  Result := GetStringValue(GetColumnIndex(AColumnName));
+end;
+
+function TSQLite3ResultRow.GetBlob (AColumnIndex : Integer) : TBlobBuffer;
+var
+  Data : Pointer;
+begin
+  Data := sqlite3_column_blob(FStatementHandle, AColumnIndex);
+  Result := TBlobBuffer.Create(Data, sqlite3_column_bytes(FStatementHandle,
+    AColumnIndex), Self);
 end;
 
 function TSQLite3ResultRow.GetBlobValue (AColumnIndex : Integer) : TBlobBuffer;
 begin
-  Result := TBlobBuffer.Create(sqlite3_column_blob(FStatementHandle, 
-    AColumnIndex), sqlite3_column_bytes(FStatementHandle, AColumnIndex));
+  Result := GetBlob(AColumnIndex);
 end;
 
 function TSQLite3ResultRow.GetBlobValue (AColumnName : String) : TBlobBuffer;
 begin
-  Result := TBlobBuffer.Create(sqlite3_column_blob(FStatementHandle,
-    GetColumnIndex(AColumnName)), sqlite3_column_bytes(FStatementHandle,
-    GetColumnIndex(AColumnName)));
+  Result := GetBlob(GetColumnIndex(AColumnName));
 end;
 
 function TSQLite3ResultRow.IsNull (AColumnIndex : Integer) : Boolean;
@@ -262,23 +275,31 @@ end;
 
 function TSQLite3ResultRow.IsNull (AColumnName : String) : Boolean;
 begin
-  Result := (ColumnType(GetColumnIndex(AColumnName)) = SQLITE_NULL);
+  Result := IsNull(GetColumnIndex(AColumnName));
 end;
 
 function TSQLite3ResultRow.GetColumnIndex (AColumnName : String) : Integer;
 var
   i : Integer;
 begin
-  { Cache column names. }
-  if FColumnsList.Length = 0 then
+  if not FColumnsLoaded then
   begin
-    for i := 0 to ColumnCount - 1 do
-      FColumnsList.Append(TColumnData.Create(ColumnName(i), i));
+    SetLength(FColumns, ColumnCount);
+    for i := 0 to High(FColumns) do
+      FColumns[i] := ColumnName(i);
+    FColumnsLoaded := True;
   end;
 
-  { Get column name from cache. }
-  Result := FColumnsList.Value[FColumnsList.IndexOf(
-    TColumnData.Create(AColumnName, 0))].Second;
+  for i := 0 to High(FColumns) do
+    if FColumns[i] = AColumnName then
+      Exit(i);
+
+  for i := 0 to High(FColumns) do
+    if AnsiCompareText(FColumns[i], AColumnName) = 0 then
+      Exit(i);
+
+  FErrorsStack^.Push(SQLITE_RANGE);
+  Result := -1;
 end;
 
 end.

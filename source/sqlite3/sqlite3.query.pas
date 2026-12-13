@@ -34,12 +34,12 @@ unit sqlite3.query;
 interface
 
 uses
-  SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.result, 
-  utils.api.cstring, container.list, utils.functor;
+  SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.result, sqlite3.owned,
+  sqlite3.text;
 
 type
   { Single SQL query. }
-  TSQLite3Query = class
+  TSQLite3Query = class(TSQLite3Owned)
   public
     type
       { Option that is used for special purposes. }
@@ -64,7 +64,8 @@ type
       TPrepareFlags = set of TPrepareFlag;
   public
     constructor Create (AErrorsStack : PSQL3LiteErrorsStack; ADBHandle : 
-      ppsqlite3; AQuery : String; AFlags : TPrepareFlags);
+      ppsqlite3; AQuery : String; AFlags : TPrepareFlags; AOwner :
+      TSQLite3Owned = nil);
     destructor Destroy; override;
 
     { Reset a prepared query. Reset a prepared query object back to its 
@@ -84,22 +85,13 @@ type
     { Reset all bindings on a prepared query. }
     procedure ClearBindings;
 
-    { Run the SQL. }
+    { Run the SQL. The returned result is owned by the query and is reused by
+      the next Run call. }
     function Run : TSQLite3Result;
-  private
-    type
-      TBindStringsList = class(
-        {$IFDEF FPC}specialize{$ENDIF} TList<API.PAnsiStringWrapper, 
-        {$IFDEF FPC}specialize{$ENDIF} 
-        TUnsortableFunctor<API.PAnsiStringWrapper> >
-      );
   private
     FErrorStack : PSQL3LiteErrorsStack;
     FDBHandle : ppsqlite3;
     FStatementHandle : psqlite3_stmt;
-    FQuery : API.PAnsiStringWrapper;
-    FBindStrings : TBindStringsList;
-
     function PrepareFlags (AFlags : TPrepareFlags) : Integer;
   end;
 
@@ -108,21 +100,24 @@ implementation
 { TSQLite3Query }
 
 constructor TSQLite3Query.Create (AErrorsStack : PSQL3LiteErrorsStack; 
-  ADBHandle : ppsqlite3; AQuery : String; AFlags : TPrepareFlags);
+  ADBHandle : ppsqlite3; AQuery : String; AFlags : TPrepareFlags; AOwner :
+  TSQLite3Owned);
+var
+  SQL : RawByteString;
 begin
+  inherited Create(AOwner);
   FErrorStack := AErrorsStack;
-  FBindStrings := TBindStringsList.Create;
   FDBHandle := ADBHandle;
-  FQuery := API.CString.Create(AQuery).ToUniquePAnsiChar;
-  FErrorStack^.Push(sqlite3_prepare_v3(FDBHandle^, FQuery.Value, FQuery.Length,
+  FStatementHandle := nil;
+  SQL := ToSQLiteText(AQuery);
+  FErrorStack^.Push(sqlite3_prepare_v3(FDBHandle^, PAnsiChar(SQL), Length(SQL),
     PrepareFlags(AFlags), @FStatementHandle, nil));
 end;
 
 destructor TSQLite3Query.Destroy;
 begin
+  FreeChildren;
   FErrorStack^.Push(sqlite3_finalize(FStatementHandle));
-  FreeAndNil(FQuery);
-  FreeAndNil(FBindStrings);
   inherited Destroy;
 end;
 
@@ -163,26 +158,27 @@ begin
 end;
 
 function TSQLite3Query.Bind(AIndex : Integer; AValue : String) : TSQLite3Query;
+var
+  Value : RawByteString;
 begin
-  FBindStrings.Append(API.CString.Create(AValue).ToUniquePAnsiChar);
-  FErrorStack^.Push(sqlite3_bind_text(FStatementHandle, AIndex, 
-    FBindStrings.LastEntry.Value.Value, FBindStrings.LastEntry.Value.Length, 
-    nil));
+  Value := ToSQLiteText(AValue);
+  FErrorStack^.Push(sqlite3_bind_text(FStatementHandle, AIndex,
+    PAnsiChar(Value), Length(Value), xDel_callback(SQLITE_TRANSIENT)));
   Result := Self;
 end;
 
 function TSQLite3Query.BindBlob(AIndex : Integer; AValue : Pointer; ASize :
   Int64) : TSQLite3Query;
 begin
-  FErrorStack^.Push(sqlite3_bind_blob64(FStatementHandle, AIndex, AValue, ASize, 
-    nil));
+  FErrorStack^.Push(sqlite3_bind_blob64(FStatementHandle, AIndex, AValue, ASize,
+    xDel_callback(SQLITE_TRANSIENT)));
   Result := Self;
 end;
 
 function TSQLite3Query.BindBlobZero(AIndex : Integer; ASize : Int64) : 
   TSQLite3Query;
 begin
-  FErrorStack^.Push(sqlite3_bind_zeroblob(FStatementHandle, AIndex, ASize));
+  FErrorStack^.Push(sqlite3_bind_zeroblob64(FStatementHandle, AIndex, ASize));
   Result := Self;
 end;
 
@@ -197,9 +193,24 @@ begin
 end;
 
 function TSQLite3Query.Run : TSQLite3Result;
+var
+  ResCode : Integer;
 begin
-  Result := TSQLite3Result.Create(FErrorStack, FStatementHandle,
-    sqlite3_step(FStatementHandle));
+  if FStatementHandle <> nil then
+  begin
+    sqlite3_reset(FStatementHandle);
+    ResCode := sqlite3_step(FStatementHandle);
+    FErrorStack^.Push(ResCode);
+  end else
+    ResCode := libpassqlite.SQLITE_DONE;
+
+  if ChildCount > 0 then
+  begin
+    Result := TSQLite3Result(GetChild(0));
+    Result.Restart(ResCode);
+  end else
+    Result := TSQLite3Result.Create(FErrorStack, FStatementHandle, ResCode,
+      Self);
 end;
 
 end.

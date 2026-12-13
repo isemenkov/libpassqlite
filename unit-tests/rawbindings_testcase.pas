@@ -8,7 +8,7 @@ interface
 
 uses
   Classes, SysUtils, libpassqlite {$IFDEF FPC}, fpcunit, testregistry{$ELSE},
-  TestFramework{$ENDIF}, utils.api.cstring;
+  TestFramework{$ENDIF};
 
 type
   { TSQLite3RawBindingsTestCase }
@@ -45,8 +45,8 @@ begin
     'Database file already exists', not FileExists('database1.db'));
 
   AssertTrue('#TSQLite3RawBindingsTestCase -> ' +
-    'Create database error', sqlite3_open_v2(API.CString.Create('database1.db')
-    .ToPAnsiChar, @Handle, SQLITE_OPEN_CREATE or
+    'Create database error', sqlite3_open_v2(
+    PAnsiChar(UTF8String('database1.db')), @Handle, SQLITE_OPEN_CREATE or
     SQLITE_OPEN_READWRITE, nil) = SQLITE_OK);
   
   AssertTrue('#TSQLite3RawBindingsTestCase -> ' +
@@ -76,7 +76,7 @@ begin
 
   AssertTrue('#Test_TSQLite3RawBindings_Query -> ' +
     'Query prepare error', sqlite3_prepare_v3(Handle,
-    API.CString.Create(Query).ToPAnsiChar, Length(Query), 
+    PAnsiChar(UTF8String(Query)), -1, 
     SQLITE_PREPARE_NORMALIZE, @StatementHandle, nil) = SQLITE_OK);
 
   AssertTrue('#Test_TSQLite3RawBindings_Query -> ' +
@@ -105,15 +105,15 @@ begin
     'Database file already exists', not FileExists('database3.db'));
 
   AssertTrue('#Test_TSQLite3RawBindings_InsertDataQuery -> ' +
-    'Create database error', sqlite3_open_v2(API.CString.Create('database3.db')
-    .ToPAnsiChar, @Handle, SQLITE_OPEN_CREATE or
+    'Create database error', sqlite3_open_v2(
+    PAnsiChar(UTF8String('database3.db')), @Handle, SQLITE_OPEN_CREATE or
     SQLITE_OPEN_READWRITE, nil) = SQLITE_OK);
   
   Query := 'CREATE TABLE test_table (id INTEGER PRIMARY KEY, txt TEXT NOT NULL);';
 
   AssertTrue('#Test_TSQLite3RawBindings_InsertDataQuery -> ' +
     'Query prepare error', sqlite3_prepare_v3(Handle,
-    API.CString.Create(Query).ToPAnsiChar, Length(Query), 
+    PAnsiChar(UTF8String(Query)), -1, 
     SQLITE_PREPARE_NORMALIZE, @StatementHandle, nil) = SQLITE_OK);
 
   AssertTrue('#Test_TSQLite3RawBindings_InsertDataQuery -> ' +
@@ -123,14 +123,14 @@ begin
 
   AssertTrue('#Test_TSQLite3RawBindings_InsertDataQuery -> ' +
     'Query prepare error', sqlite3_prepare_v3(Handle,
-    API.CString.Create(Query).ToPAnsiChar, Length(Query), 
+    PAnsiChar(UTF8String(Query)), -1, 
     SQLITE_PREPARE_NORMALIZE, @StatementHandle, nil) = SQLITE_OK);
 
   StrData := 'Test string';
   AssertTrue('#Test_TSQLite3RawBindings_InsertDataQuery -> ' +
     'Query text binding error', sqlite3_bind_text(StatementHandle, 1, 
-    API.CString.Create(StrData).ToUniquePAnsiChar.Value, Length(StrData),
-    nil) = SQLITE_OK);
+    PAnsiChar(UTF8String(StrData)), -1,
+    xDel_callback(SQLITE_TRANSIENT)) = SQLITE_OK);
 
   AssertTrue('#Test_TSQLite3RawBindings_InsertDataQuery -> ' +
     'Query run error', sqlite3_step(StatementHandle) = SQLITE_DONE);
@@ -162,8 +162,8 @@ begin
     'Database file already exists', not FileExists('database4.db'));
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
-    'Create database error', sqlite3_open_v2(API.CString.Create('database4.db')
-    .ToPAnsiChar, @Handle, SQLITE_OPEN_CREATE or
+    'Create database error', sqlite3_open_v2(
+    PAnsiChar(UTF8String('database4.db')), @Handle, SQLITE_OPEN_CREATE or
     SQLITE_OPEN_READWRITE, nil) = SQLITE_OK);
   
   Query := 'CREATE TABLE test_table (id INTEGER PRIMARY KEY, int INTEGER, ' +
@@ -171,7 +171,7 @@ begin
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Query prepare error', sqlite3_prepare_v3(Handle,
-    API.CString.Create(Query).ToPAnsiChar, Length(Query), 
+    PAnsiChar(UTF8String(Query)), -1, 
     SQLITE_PREPARE_NORMALIZE, @StatementHandle, nil) = SQLITE_OK);
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
@@ -181,7 +181,7 @@ begin
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Query prepare error', sqlite3_prepare_v3(Handle,
-    API.CString.Create(Query).ToPAnsiChar, Length(Query), 
+    PAnsiChar(UTF8String(Query)), -1, 
     SQLITE_PREPARE_NORMALIZE, @StatementHandle, nil) = SQLITE_OK);
 
   IntData := 123456;
@@ -192,8 +192,8 @@ begin
   StrData := 'Test string';
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Query text binding error', sqlite3_bind_text(StatementHandle, 2, 
-    API.CString.Create(StrData).ToUniquePAnsiChar.Value, Length(StrData),
-    nil) = SQLITE_OK);
+    PAnsiChar(UTF8String(StrData)), -1,
+    xDel_callback(SQLITE_TRANSIENT)) = SQLITE_OK);
 
   IntData := 654321;
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
@@ -203,8 +203,8 @@ begin
   StrData := 'Some string value';
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Query text binding error', sqlite3_bind_text(StatementHandle, 4, 
-    API.CString.Create(StrData).ToUniquePAnsiChar.Value, Length(StrData),
-    nil) = SQLITE_OK);
+    PAnsiChar(UTF8String(StrData)), -1,
+    xDel_callback(SQLITE_TRANSIENT)) = SQLITE_OK);
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Query run error', sqlite3_step(StatementHandle) = SQLITE_DONE);
@@ -216,7 +216,7 @@ begin
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Query prepare error', sqlite3_prepare_v3(Handle,
-    API.CString.Create(Query).ToPAnsiChar, Length(Query), 
+    PAnsiChar(UTF8String(Query)), -1, 
     SQLITE_PREPARE_NORMALIZE, @StatementHandle, nil) = SQLITE_OK);
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
@@ -230,8 +230,8 @@ begin
     = 123456);
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'First row id value not correct',
-    API.CString.Create(PAnsiChar(sqlite3_column_text(StatementHandle, 2)))
-    .ToString = 'Test string');
+    String(PAnsiChar(sqlite3_column_text(StatementHandle, 2))) =
+    'Test string');
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Query run error', sqlite3_step(StatementHandle) = SQLITE_ROW);
@@ -244,8 +244,8 @@ begin
     = 654321);
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Second row id value not correct',
-    API.CString.Create(PAnsiChar(sqlite3_column_text(StatementHandle, 2)))
-    .ToString = 'Some string value');
+    String(PAnsiChar(sqlite3_column_text(StatementHandle, 2))) =
+    'Some string value');
 
   AssertTrue('#Test_TSQLite3RawBindings_SelectDataQuery -> ' +
     'Query run error', sqlite3_step(StatementHandle) = SQLITE_DONE);

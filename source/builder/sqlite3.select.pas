@@ -35,10 +35,10 @@ interface
 
 uses
   SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.query, sqlite3.result,
-  sqlite3.structures, sqlite3.where;
+  sqlite3.structures, sqlite3.where, sqlite3.owned;
 
 type
-  TSQLite3Select = class
+  TSQLite3Select = class(TSQLite3Owned)
   public
     type
       TWhereComparisonOperator = TSQLite3Structures.TWhereComparisonOperator;
@@ -46,7 +46,7 @@ type
       TOrderByType = TSQLite3Structures.TOrderByType;
   public
     constructor Create (AErrorsStack : PSQL3LiteErrorsStack; ADBHandle :
-      ppsqlite3; ATableName : String);
+      ppsqlite3; ATableName : String; AOwner : TSQLite3Owned = nil);
     destructor Destroy; override;
 
     { Add select field to list. }
@@ -154,8 +154,9 @@ implementation
 { TSQLite3Select }
 
 constructor TSQLite3Select.Create (AErrorsStack : PSQL3LiteErrorsStack; 
-  ADBHandle : ppsqlite3; ATableName : String);
+  ADBHandle : ppsqlite3; ATableName : String; AOwner : TSQLite3Owned);
 begin
+  inherited Create(AOwner);
   FErrorsStack := AErrorsStack;
   FDBHandle := ADBHandle;
   FTableName := ATableName;
@@ -171,6 +172,7 @@ end;
 
 destructor TSQLite3Select.Destroy;
 begin
+  FreeChildren;
   FreeAndNil(FSelectFieldsList);
   FreeAndNil(FWhereFragment);
   FreeAndNil(FJoinsList);
@@ -472,7 +474,7 @@ var
   SQL : String;
   join_item : TSQLite3Structures.TJoinItem;
 begin
-  if not FJoinsList.FirstEntry.HasValue then
+  if FJoinsList.IsEmpty then
     Exit('');
 
   SQL := '';
@@ -502,7 +504,7 @@ var
   order_item : TSQLite3Structures.TOrderByItem;
   i : Integer;
 begin
-  if not FOrderByList.FirstEntry.HasValue then
+  if FOrderByList.IsEmpty then
     Exit('');
 
   SQL := ' ORDER BY ';
@@ -532,7 +534,7 @@ var
   Column : String;
   i : Integer;
 begin
-  if not FGroupByList.FirstEntry.HasValue then
+  if FGroupByList.IsEmpty then
     Exit('');
 
   SQL := ' GROUP BY ';
@@ -556,7 +558,7 @@ var
   select_elem : TSQLite3Structures.TSelectFieldItem;
   i : Integer;
 begin
-  if not FSelectFieldsList.FirstEntry.HasValue then
+  if FSelectFieldsList.IsEmpty then
     Exit('');
 
   i := 0;
@@ -592,7 +594,9 @@ begin
 
   { Set limit clause. }
   if FLimit.Limit_Item then
-    SQL := SQL + ' LIMIT ?';
+    SQL := SQL + ' LIMIT ?'
+  else if FLimit.Offset_Item then
+    SQL := SQL + ' LIMIT -1';
 
   if FLimit.Offset_Item then
     SQL := SQL + ' OFFSET ?';
@@ -607,20 +611,20 @@ function TSQLite3Select.BindQuery (AQuery : TSQLite3Query; AIndex : Integer) :
 var
   i : Integer;
 begin
-  if not FSelectFieldsList.FirstEntry.HasValue then
+  if FSelectFieldsList.IsEmpty then
     Exit(AIndex);
 
   i := FWhereFragment.BindQueryData(AQuery, AIndex);
   
   if FLimit.Limit_Item then
   begin
-    AQuery.Bind(i, FLimit.Limit_Value);
+    AQuery.Bind(i, Int64(FLimit.Limit_Value));
     Inc(i);
   end;
 
   if FLimit.Offset_Item then
   begin
-    AQuery.Bind(i, FLimit.Offset_Value);
+    AQuery.Bind(i, Int64(FLimit.Offset_Value));
     Inc(i);
   end;
 
@@ -631,12 +635,12 @@ function TSQLite3Select.Get : TSQLite3Result;
 var
   Query : TSQLite3Query;
 begin
-  if not FSelectFieldsList.FirstEntry.HasValue then
+  if FSelectFieldsList.IsEmpty then
     Exit(nil);
 
   { Bind query data. }
   Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, PrepareQuery,
-    [SQLITE_PREPARE_NORMALIZE]);
+    [SQLITE_PREPARE_NORMALIZE], Self);
   BindQuery(Query, 1);
 
   { Run SQL query. }

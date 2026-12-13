@@ -179,7 +179,7 @@ var
   where_item : TSQLite3Structures.TWhereFieldItem;
   i : Integer;
 begin
-  if not FWhereFieldsList.FirstEntry.HasValue then
+  if FWhereFieldsList.IsEmpty then
     Exit('');
 
   i := 0;
@@ -187,7 +187,12 @@ begin
   for where_item in FWhereFieldsList do
   begin
     if i > 0 then
-      Result := Result + ' AND ';
+    begin
+      if where_item.Comparison_Type = WHERE_OR then
+        Result := Result + ' OR '
+      else
+        Result := Result + ' AND ';
+    end;
 
     Result := Result + where_item.Comparison_ColumnName;
     case where_item.Comparison of  
@@ -225,7 +230,7 @@ var
   i : Integer;
   where_item : TSQLite3Structures.TWhereFieldItem;
 begin
-  if not FWhereFieldsList.FirstEntry.HasValue then
+  if FWhereFieldsList.IsEmpty then
     Exit(AStartIndex);
 
   i := AStartIndex;
@@ -237,7 +242,6 @@ begin
         where_item.Comparison_Value.Value_Integer);
       SQLITE_FLOAT : AQuery.Bind(i, where_item.Comparison_Value.Value_Float);
       SQLITE_TEXT : AQuery.Bind(i, where_item.Comparison_Value.Value_Text);
-      //SQLITE_BLOB : AQuery.Bind(i, where_item.Comparison_Value.Value_Blob);    
       SQLITE_NULL : AQuery.Bind(i);
     end;
     Inc(i);  

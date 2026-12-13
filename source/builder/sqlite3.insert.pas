@@ -34,17 +34,17 @@ unit sqlite3.insert;
 interface
 
 uses
-  SysUtils, Classes, libpassqlite, sqlite3.errors_stack, sqlite3.query,
-  sqlite3.structures, sqlite3.result_row, container.memorybuffer;
+  SysUtils, sqlite3.owned, Classes, libpassqlite, sqlite3.errors_stack,
+  sqlite3.query, sqlite3.structures, sqlite3.result_row, container.memorybuffer;
 
 type
   { Mistmach column type. }
   EMistmatchColumnType = class(Exception);
 
-  TSQLite3Insert = class
+  TSQLite3Insert = class(TSQLite3Owned)
   public
     constructor Create (AErrorsStack : PSQL3LiteErrorsStack; ADBHandle :
-      ppsqlite3; ATableName : String);
+      ppsqlite3; ATableName : String; AOwner : TSQLite3Owned = nil);
     destructor Destroy; override;
 
     { Add value to insert list. }
@@ -78,16 +78,13 @@ type
     { Get result. }
     function Get : Integer;  
   private
+    function AddValue (AItem : TSQLite3Structures.TValueItem) : TSQLite3Insert;
+    function AddRowValue (AItem : TSQLite3Structures.TValueItem) : 
+      TSQLite3Insert;
     function PrepareQuery : String;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    function BindQueryData (AQuery : TSQLite3Query; AIndex : Integer) :
-      Integer;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
     function PrepareMultipleQuery : String;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    function BindMultipleQueryData (AQuery : TSQLite3Query; AIndex : Integer) : 
-      Integer;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
+    procedure BindValues (AQuery : TSQLite3Query; AValues : 
+      TSQLite3Structures.TValuesList; var AIndex : Integer);
   private
     FErrorsStack : PSQL3LiteErrorsStack;
     FDBHandle : ppsqlite3;
@@ -95,6 +92,7 @@ type
     FValuesList : TSQLite3Structures.TValuesList;
     FColumnsList : TSQLite3Structures.TValuesList;
     FMultipleValuesList : TSQLite3Structures.TMultipleValuesList;
+    FCurrentRow : TSQLite3Structures.TValuesList;
     FMemoryBuffersList : TSQLite3Structures.TMemoryBuffersList;
   end;
 
@@ -103,25 +101,47 @@ implementation
 { TSQLite3Insert }
 
 constructor TSQLite3Insert.Create (AErrorsStack : PSQL3LiteErrorsStack; 
-  ADBHandle : ppsqlite3; ATableName : String);
+  ADBHandle : ppsqlite3; ATableName : String; AOwner : TSQLite3Owned);
 begin
+  inherited Create(AOwner);
   FErrorsStack := AErrorsStack;
   FDBHandle := ADBHandle;
   FTableName := ATableName;
   FValuesList := TSQLite3Structures.TValuesList.Create;
   FColumnsList := TSQLite3Structures.TValuesList.Create;
   FMultipleValuesList := TSQLite3Structures.TMultipleValuesList.Create;
+  FCurrentRow := nil;
   FMemoryBuffersList := TSQLite3Structures.TMemoryBuffersList.Create;
 end;
 
 destructor TSQLite3Insert.Destroy;
+var
+  ValuesRow : TSQLite3Structures.TValuesList;
 begin
+  for ValuesRow in FMultipleValuesList do
+    ValuesRow.Free;
+  TSQLite3Structures.FreeBuffers(FMemoryBuffersList);
+
   FreeAndNil(FValuesList);
   FreeAndNil(FColumnsList);
   FreeAndNil(FMultipleValuesList);
   FreeAndNil(FMemoryBuffersList);
-
   inherited Destroy;
+end;
+
+function TSQLite3Insert.AddValue (AItem : TSQLite3Structures.TValueItem) :
+  TSQLite3Insert;
+begin
+  FValuesList.Append(AItem);
+  Result := Self;
+end;
+
+function TSQLite3Insert.AddRowValue (AItem : TSQLite3Structures.TValueItem) :
+  TSQLite3Insert;
+begin
+  if FCurrentRow <> nil then
+    FCurrentRow.Append(AItem);
+  Result := Self;
 end;
 
 function TSQLite3Insert.Value (AColumnName : String; AValue : Integer) : 
@@ -129,16 +149,9 @@ function TSQLite3Insert.Value (AColumnName : String; AValue : Integer) :
 var
   val : TSQLite3Structures.TValueItem;
 begin
-  val.Column_Name := AColumnName;
-
-  val.Value_Type := SQLITE_INTEGER;
+  val := TSQLite3Structures.NewValue(AColumnName, SQLITE_INTEGER);
   val.Value_Integer := AValue;
-  val.Value_Float := 0;
-  val.Value_Text := '';
-  val.Value_BlobBuffer := nil;
-
-  FValuesList.Append(val);
-  Result := Self;
+  Result := AddValue(val);
 end;
 
 function TSQLite3Insert.Value (AColumnName : String; AValue : Double) : 
@@ -146,16 +159,9 @@ function TSQLite3Insert.Value (AColumnName : String; AValue : Double) :
 var
   val : TSQLite3Structures.TValueItem;
 begin
-  val.Column_Name := AColumnName;
-
-  val.Value_Type := SQLITE_FLOAT;
-  val.Value_Integer := 0;
+  val := TSQLite3Structures.NewValue(AColumnName, SQLITE_FLOAT);
   val.Value_Float := AValue;
-  val.Value_Text := '';
-  val.Value_BlobBuffer := nil;
-
-  FValuesList.Append(val);
-  Result := Self;
+  Result := AddValue(val);
 end;
 
 function TSQLite3Insert.Value (AColumnName : String; AValue : String) : 
@@ -163,37 +169,20 @@ function TSQLite3Insert.Value (AColumnName : String; AValue : String) :
 var
   val : TSQLite3Structures.TValueItem;
 begin
-  val.Column_Name := AColumnName;
-
-  val.Value_Type := SQLITE_TEXT;
-  val.Value_Integer := 0;
-  val.Value_Float := 0;
+  val := TSQLite3Structures.NewValue(AColumnName, SQLITE_TEXT);
   val.Value_Text := AValue;
-  val.Value_BlobBuffer := nil;
-
-  FValuesList.Append(val);
-  Result := Self;
+  Result := AddValue(val);
 end;
 
 function TSQLite3Insert.Value (AColumnName : String; AValue : TStream) : 
   TSQLite3Insert;
 var
   val : TSQLite3Structures.TValueItem;
-  ptr : Pointer;
 begin
-  val.Value_BlobBuffer := TMemoryBuffer.Create;
-  ptr := val.Value_BlobBuffer.GetAppendBuffer(AValue.Size);
-  AValue.Read(ptr, AValue.Size);
-
-  val.Column_Name := AColumnName;
-
-  val.Value_Type := SQLITE_BLOB;
-  val.Value_Integer := 0;
-  val.Value_Float := 0;
-  val.Value_Text := '';
-
-  FValuesList.Append(val);
-  Result := Self;
+  val := TSQLite3Structures.NewValue(AColumnName, SQLITE_BLOB);
+  val.Value_BlobBuffer := TSQLite3Structures.StreamToBuffer(AValue);
+  FMemoryBuffersList.Append(val.Value_BlobBuffer);
+  Result := AddValue(val);
 end;
 
 function TSQLite3Insert.Value (AColumnName : String; AValue : TMemoryBuffer) : 
@@ -201,54 +190,27 @@ function TSQLite3Insert.Value (AColumnName : String; AValue : TMemoryBuffer) :
 var
   val : TSQLite3Structures.TValueItem;
 begin
-  val.Column_Name := AColumnName;
-
-  val.Value_Type := SQLITE_BLOB;
-  val.Value_Integer := 0;
-  val.Value_Float := 0;
-  val.Value_Text := '';
+  val := TSQLite3Structures.NewValue(AColumnName, SQLITE_BLOB);
   val.Value_BlobBuffer := AValue;
-
-  FValuesList.Append(val);
-  Result := Self;
+  Result := AddValue(val);
 end;
 
 function TSQLite3Insert.ValueNull (AColumnName : String) : TSQLite3Insert;
-var
-  val : TSQLite3Structures.TValueItem;
 begin
-  val.Column_Name := AColumnName;
-
-  val.Value_Type := SQLITE_NULL;
-  val.Value_Integer := 0;
-  val.Value_Float := 0;
-  val.Value_Text := '';
-  val.Value_BlobBuffer := nil;
-
-  FValuesList.Append(val);
-  Result := Self;
+  Result := AddValue(TSQLite3Structures.NewValue(AColumnName, SQLITE_NULL));
 end;
 
 function TSQLite3Insert.Column (AColumnName : String; AColumnType : 
   TDataType) : TSQLite3Insert;
-var
-  item : TSQLite3Structures.TValueItem;
 begin
-  item.Column_Name := AColumnName;
-  item.Value_Type := AColumnType;
-  
-  item.Value_Integer := 0;
-  item.Value_Float := 0;
-  item.Value_Text := '';
-  item.Value_BlobBuffer := nil;
-
-  FColumnsList.Append(item);
+  FColumnsList.Append(TSQLite3Structures.NewValue(AColumnName, AColumnType));
   Result := Self;
 end;
 
 function TSQLite3Insert.Row : TSQLite3Insert;
 begin
-  FMultipleValuesList.Append(TSQLite3Structures.TValuesList.Create);
+  FCurrentRow := TSQLite3Structures.TValuesList.Create;
+  FMultipleValuesList.Append(FCurrentRow);
   Result := Self;
 end;
 
@@ -256,323 +218,185 @@ function TSQLite3Insert.Value (AValue : Integer) : TSQLite3Insert;
 var
   item : TSQLite3Structures.TValueItem;
 begin
-  if FMultipleValuesList.LastEntry.HasValue then
-  begin
-    item.Column_Name := '';
-    item.Value_Type := SQLITE_INTEGER;
-    item.Value_Integer := AValue;
-    item.Value_Float := 0;
-    item.Value_Text := '';
-    item.Value_BlobBuffer := nil;
-
-    FMultipleValuesList.LastEntry.Value.Append(item);
-  end;
-
-  Result := Self;
+  item := TSQLite3Structures.NewValue('', SQLITE_INTEGER);
+  item.Value_Integer := AValue;
+  Result := AddRowValue(item);
 end;
 
 function TSQLite3Insert.Value (AValue : Double) : TSQLite3Insert;
 var
   item : TSQLite3Structures.TValueItem;
 begin
-  if FMultipleValuesList.LastEntry.HasValue then
-  begin
-    item.Column_Name := '';
-    item.Value_Type := SQLITE_FLOAT;
-    item.Value_Integer := 0;
-    item.Value_Float := AValue;
-    item.Value_Text := '';
-    item.Value_BlobBuffer := nil;
-
-    FMultipleValuesList.LastEntry.Value.Append(item);
-  end;
-
-  Result := Self;
+  item := TSQLite3Structures.NewValue('', SQLITE_FLOAT);
+  item.Value_Float := AValue;
+  Result := AddRowValue(item);
 end;
 
 function TSQLite3Insert.Value (AValue : String) : TSQLite3Insert;
 var
   item : TSQLite3Structures.TValueItem;
 begin
-  if FMultipleValuesList.LastEntry.HasValue then
-  begin
-    item.Column_Name := '';
-    item.Value_Type := SQLITE_TEXT;
-    item.Value_Integer := 0;
-    item.Value_Float := 0;
-    item.Value_Text := AValue;
-    item.Value_BlobBuffer := nil;
-
-    FMultipleValuesList.LastEntry.Value.Append(item);
-  end;
-
-  Result := Self;
+  item := TSQLite3Structures.NewValue('', SQLITE_TEXT);
+  item.Value_Text := AValue;
+  Result := AddRowValue(item);
 end;
 
 function TSQLite3Insert.Value (AValue : TStream) : TSQLite3Insert;
 var
   item : TSQLite3Structures.TValueItem;
-  ptr : Pointer;
 begin
-  if FMultipleValuesList.LastEntry.HasValue then
-  begin
-    item.Value_BlobBuffer := TMemoryBuffer.Create;
-    ptr := item.Value_BlobBuffer.GetAppendBuffer(AValue.Size);
-    AValue.Read(ptr, AValue.Size);
+  if FCurrentRow = nil then
+    Exit(Self);
 
-    item.Column_Name := '';
-    item.Value_Type := SQLITE_BLOB;
-    item.Value_Integer := 0;
-    item.Value_Float := 0;
-    item.Value_Text := '';
-
-    FMultipleValuesList.LastEntry.Value.Append(item);
-  end;
-
-  Result := Self;
+  item := TSQLite3Structures.NewValue('', SQLITE_BLOB);
+  item.Value_BlobBuffer := TSQLite3Structures.StreamToBuffer(AValue);
+  FMemoryBuffersList.Append(item.Value_BlobBuffer);
+  Result := AddRowValue(item);
 end;
 
 function TSQLite3Insert.Value (AValue : TMemoryBuffer) : TSQLite3Insert;
 var
   item : TSQLite3Structures.TValueItem;
 begin
-  if FMultipleValuesList.LastEntry.HasValue then
-  begin
-    item.Column_Name := '';
-    item.Value_Type := SQLITE_BLOB;
-    item.Value_Integer := 0;
-    item.Value_Float := 0;
-    item.Value_Text := '';
-    item.Value_BlobBuffer := AValue;
-
-    FMultipleValuesList.LastEntry.Value.Append(item);
-  end;
-
-  Result := Self;
+  item := TSQLite3Structures.NewValue('', SQLITE_BLOB);
+  item.Value_BlobBuffer := AValue;
+  Result := AddRowValue(item);
 end;
 
 function TSQLite3Insert.ValueNull : TSQLite3Insert;
-var
-  item : TSQLite3Structures.TValueItem;
 begin
-  if FMultipleValuesList.LastEntry.HasValue then
-  begin
-    item.Column_Name := '';
-    item.Value_Type := SQLITE_NULL;
-    item.Value_Integer := 0;
-    item.Value_Float := 0;
-    item.Value_Text := '';
-    item.Value_BlobBuffer := nil;
-
-    FMultipleValuesList.LastEntry.Value.Append(item);
-  end;
-
-  Result := Self;
+  Result := AddRowValue(TSQLite3Structures.NewValue('', SQLITE_NULL));
 end;
 
 function TSQLite3Insert.Get : Integer;
 var
+  SQL : String;
   Query : TSQLite3Query;
+  Index : Integer;
+  ValuesRow : TSQLite3Structures.TValuesList;
 begin
-  if FValuesList.FirstEntry.HasValue then
-  begin
-    Query := TSQLite3Query.Create (FErrorsStack, FDBHandle, PrepareQuery,
-      [SQLITE_PREPARE_NORMALIZE]);
-    BindQueryData(Query, 1);
-    Query.Run;
+  if not FValuesList.IsEmpty then
+    SQL := PrepareQuery
+  else
+    SQL := PrepareMultipleQuery;
 
-    Result := sqlite3_changes(FDBHandle^);
-    FreeAndNil(Query);
-  end else
-  begin
-    { Set multiple values. }
-    Query := TSQLite3Query.Create (FErrorsStack, FDBHandle, 
-      PrepareMultipleQuery, [SQLITE_PREPARE_NORMALIZE]);
-    BindMultipleQueryData(Query, 1);
+  if SQL = '' then
+    Exit(0);
+
+  Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, SQL,
+    [SQLITE_PREPARE_NORMALIZE]);
+  try
+    Index := 1;
+    if not FValuesList.IsEmpty then
+      BindValues(Query, FValuesList, Index)
+    else
+      for ValuesRow in FMultipleValuesList do
+        BindValues(Query, ValuesRow, Index);
 
     Query.Run;
     Result := sqlite3_changes(FDBHandle^);
-    FreeAndNil(Query);
-  end;  
+  finally
+    Query.Free;
+  end;
 end;
 
 function TSQLite3Insert.PrepareQuery : String;
 var
   val : TSQLite3Structures.TValueItem;
-  SQL : String;
-  i : Integer;  
+  Columns, Values : String;
 begin
-  if not FValuesList.FirstEntry.HasValue then
-    Exit('');
-
-  i := 0;
-  SQL := 'INSERT INTO ' + FTableName + ' (';
+  Columns := '';
+  Values := '';
   for val in FValuesList do
   begin
-    { For every column. }
-    if i > 0 then
-      SQL := SQL + ', ';
-
-    SQL := SQL + val.Column_Name;
-    Inc(i);
-  end;
-  
-  i := 0;
-  SQL := SQL + ') VALUES (';
-  for val in FValuesList do
-  begin
-    { For every value. }
-    if i > 0 then
-      SQL := SQL + ', ';
-
-    SQL := SQL + '?';
-    Inc(i);
-  end;
-  
-  SQL := SQL + ');';
-  Result := SQL;
-end;
-
-function TSQLite3Insert.BindQueryData (AQuery : TSQLite3Query; AIndex :
-  Integer) : Integer;
-var
-  i : Integer;
-  val : TSQLite3Structures.TValueItem;
-begin
-  if not FValuesList.FirstEntry.HasValue then
-    Exit(AIndex);
-
-  i := AIndex;
-  for val in FValuesList do
-  begin
-    case val.Value_Type of
-      SQLITE_INTEGER : AQuery.Bind(i, val.Value_Integer);
-      SQLITE_FLOAT :   AQuery.Bind(i, val.Value_Float);
-      SQLITE_TEXT :    AQuery.Bind(i, val.Value_Text);
-      SQLITE_BLOB :    AQuery.BindBlob(i, val.Value_BlobBuffer.GetBufferData, 
-        val.Value_BlobBuffer.GetBufferDataSize);
-      SQLITE_NULL :    AQuery.Bind(i);
+    if Columns <> '' then
+    begin
+      Columns := Columns + ', ';
+      Values := Values + ', ';
     end;
-    Inc(i);
+    Columns := Columns + val.Column_Name;
+    Values := Values + '?';
   end;
 
-  Result := i;
+  Result := 'INSERT INTO ' + FTableName + ' (' + Columns + ') VALUES (' +
+    Values + ');';
 end;
 
 function TSQLite3Insert.PrepareMultipleQuery : String;
 var
   SQL : String;
+  Columns : array of TDataType;
   column_item : TSQLite3Structures.TValueItem;
   value_row : TSQLite3Structures.TValuesList;
-  column_iterator : TSQLite3Structures.TValuesList.TIterator;
   value_item : TSQLite3Structures.TValueItem;
   i, j : Integer;
 begin
-  if (not FColumnsList.FirstEntry.HasValue) or
-     (not FMultipleValuesList.FirstEntry.HasValue) then
+  if FColumnsList.IsEmpty or FMultipleValuesList.IsEmpty then
     Exit('');
-  
-  SQL := '';
 
-  { If columns list is not empty. }
-  if FColumnsList.FirstEntry.HasValue then
+  SetLength(Columns, 0);
+  SQL := 'INSERT INTO ' + FTableName + ' (';
+  for column_item in FColumnsList do
   begin
-    SQL := SQL + 'INSERT INTO ' + FTableName + ' (';
-
-    i := 0;
-    for column_item in FColumnsList do
-    begin
-      { For each column name. }
-      if i > 0 then
-        SQL := SQL + ', ';
-
-      SQL := SQL + column_item.Column_Name;
-      Inc(i);
-    end;
-
-    SQL := SQL + ')';
+    if Length(Columns) > 0 then
+      SQL := SQL + ', ';
+    SQL := SQL + column_item.Column_Name;
+    SetLength(Columns, Length(Columns) + 1);
+    Columns[High(Columns)] := column_item.Value_Type;
   end;
+  SQL := SQL + ') VALUES ';
 
-  SQL := SQL + ' VALUES ';
-
-  { For each row in list. }
   i := 0;
   for value_row in FMultipleValuesList do
   begin
-    column_iterator := FColumnsList.FirstEntry;
     if i > 0 then
-      SQL := SQL + ',';
+      SQL := SQL + ', ';
 
     j := 0;
     SQL := SQL + '(';
-
-    { For each value item in row. }
     for value_item in value_row do
     begin
-      if (column_iterator.Value.Value_Type <> value_item.Value_Type) and
+      if j > High(Columns) then
+        raise EMistmatchColumnType.Create('Row has more values than columns.');
+
+      if (Columns[j] <> value_item.Value_Type) and
          (value_item.Value_Type <> SQLITE_NULL) then
         raise EMistmatchColumnType.Create('Mistmach column type.');
 
       if j > 0 then
         SQL := SQL + ', ';
-
       SQL := SQL + '?';
-      column_iterator := column_iterator.Next;
       Inc(j);
     end;
-    SQL := SQL + ') ';
+
+    if j <> Length(Columns) then
+      raise EMistmatchColumnType.Create('Row has less values than columns.');
+
+    SQL := SQL + ')';
     Inc(i);
   end;
 
-  SQL := SQL + ';';
-  Result := SQL;  
+  Result := SQL + ';';
 end;
 
-function TSQLite3Insert.BindMultipleQueryData (AQuery : TSQLite3Query; AIndex : 
-  Integer) : Integer;
+procedure TSQLite3Insert.BindValues (AQuery : TSQLite3Query; AValues :
+  TSQLite3Structures.TValuesList; var AIndex : Integer);
 var
-  value_row : TSQLite3Structures.TValuesList;
-  value_item : TSQLite3Structures.TValueItem;
-  i : Integer;
+  val : TSQLite3Structures.TValueItem;
 begin
-  if not FMultipleValuesList.FirstEntry.HasValue then
-    Exit(AIndex);
-
-  i := AIndex;
-
-  { For each row in list. }
-  for value_row in FMultipleValuesList do
+  for val in AValues do
   begin
-    for value_item in value_row do
-    begin
-      case value_item.Value_Type of
-        SQLITE_INTEGER : 
-          begin
-            AQuery.Bind(i, value_item.Value_Integer);
-          end;
-        SQLITE_FLOAT : 
-          begin
-            AQuery.Bind(i, value_item.Value_Float);
-          end;
-        SQLITE_BLOB : 
-          begin
-            AQuery.BindBlob(i, value_item.Value_BlobBuffer.GetBufferData,
-              value_item.Value_BlobBuffer.GetBufferDataSize);
-          end;
-        SQLITE_TEXT :
-          begin
-            AQuery.Bind(i, value_item.Value_Text);
-          end;
-        SQLITE_NULL :
-          begin
-            AQuery.Bind(i);
-          end;
-      end;
-      Inc(i);
+    case val.Value_Type of
+      SQLITE_INTEGER : AQuery.Bind(AIndex, val.Value_Integer);
+      SQLITE_FLOAT :   AQuery.Bind(AIndex, val.Value_Float);
+      SQLITE_TEXT :    AQuery.Bind(AIndex, val.Value_Text);
+      SQLITE_BLOB :    AQuery.BindBlob(AIndex, 
+        val.Value_BlobBuffer.GetBufferData,
+        val.Value_BlobBuffer.GetBufferDataSize);
+      SQLITE_NULL :    AQuery.Bind(AIndex);
     end;
+    Inc(AIndex);
   end;
-
-  Result := i;
 end;
 
 end.

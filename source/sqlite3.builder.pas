@@ -35,10 +35,10 @@ interface
 
 uses
   SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.connection, 
-  sqlite3.table, sqlite3.query;
+  sqlite3.table, sqlite3.query, sqlite3.owned;
 
 type
-  TSQLite3Builder = class
+  TSQLite3Builder = class(TSQLite3Owned)
   public 
     type
       TConnectFlag = sqlite3.connection.TSQLite3DatabaseConnection.TConnectFlag;
@@ -66,11 +66,13 @@ type
       [SQLITE_OPEN_CREATE, SQLITE_OPEN_READWRITE]);
     destructor Destroy; override;
 
-    { Raw query. }
+    { Raw query. The query is owned by the builder and is freed with it, free 
+      it earlier to release resources. }
     function RawQuery (ASQL : String; AFlags : TPrepareFlags =
       [SQLITE_PREPARE_NORMALIZE]) : TSQLite3Query;
 
-    { Get table interface. }
+    { Get table interface. The table is owned by the builder, the same object
+      is returned for the same table name. }
     function Table (ATableName : String) : TSQLite3Table;
 
     { Start new database transaction. }
@@ -86,6 +88,8 @@ type
     { Get last insert row id. }
     function LastInsertID : int64;
   private
+    procedure Execute (ASQL : String);
+  private
     FErrorsStack : TSQL3LiteErrorsStack;
     FHandle : psqlite3;
     FConnection : TSQLite3DatabaseConnection;
@@ -100,6 +104,8 @@ implementation
 
 constructor TSQLite3Builder.Create (AFilename : String; AFlags : TConnectFlags);
 begin
+  inherited Create(nil);
+  FHandle := nil;
   FErrorsStack := TSQL3LiteErrorsStack.Create;
   FConnection := TSQLite3DatabaseConnection.Create(@FErrorsStack, @FHandle,
     AFilename, AFlags);
@@ -107,87 +113,72 @@ end;
 
 destructor TSQLite3Builder.Destroy;
 begin
+  FreeChildren;
   FreeAndNil(FConnection);
   FreeAndNil(FErrorsStack);
   inherited Destroy;
 end;
 
+procedure TSQLite3Builder.Execute (ASQL : String);
+var
+  Query : TSQLite3Query;
+begin
+  Query := TSQLite3Query.Create(@FErrorsStack, @FHandle, ASQL,
+    [SQLITE_PREPARE_NORMALIZE]);
+  try
+    Query.Run;
+  finally
+    Query.Free;
+  end;
+end;
+
 function TSQLite3Builder.RawQuery (ASQL : String; AFlags : TPrepareFlags) : 
   TSQLite3Query;
 begin
-  Result := TSQLite3Query.Create(@FErrorsStack, @FHandle, ASQL, AFlags);
+  Result := TSQLite3Query.Create(@FErrorsStack, @FHandle, ASQL, AFlags, Self);
 end;
 
 function TSQLite3Builder.Table (ATableName : String) : TSQLite3Table;
+var
+  i : Integer;
 begin
-  Result := TSQLite3Table.Create(@FErrorsStack, @FHandle, ATableName);
+  for i := ChildCount - 1 downto 0 do
+  begin
+    if (GetChild(i) is TSQLite3Table) and
+       (TSQLite3Table(GetChild(i)).Name = ATableName) then
+      Exit(TSQLite3Table(GetChild(i)));
+  end;
+
+  Result := TSQLite3Table.Create(@FErrorsStack, @FHandle, ATableName, Self);
 end;
 
 procedure TSQLite3Builder.BeginTransaction (AType : TTransactionType;
   ATransactionName : String);
 var
   SQL : String;
-  Query : TSQLite3Query;
 begin
   SQL := 'BEGIN ';
-
   case AType of
     DEFERRED :  SQL := SQL + 'DEFERRED ';
     IMMEDIATE : SQL := SQL + 'IMMEDIATE ';
     EXCLUSIVE : SQL := SQL + 'EXCLUSIVE ';
   end;
+  Execute(SQL + 'TRANSACTION;');
 
-  SQL := SQL + 'TRANSACTION;';
-  Query := TSQLite3Query.Create(@FErrorsStack, @FHandle, SQL,
-    [SQLITE_PREPARE_NORMALIZE]);
-  Query.Run;
-  FreeAndNil(Query);
-
-  { Start new savepoint. }
   if ATransactionName <> '' then
-  begin
-    Query := TSQLite3Query.Create(@FErrorsStack, @FHandle, 'SAVEPOINT ' +
-    ATransactionName + ';', [SQLITE_PREPARE_NORMALIZE]);
-    FreeAndNil(Query);
-  end;
+    Execute('SAVEPOINT ' + ATransactionName + ';');
 end;
 
-procedure TSQLite3Builder.EndTransaction (ATransactionName : String = '');
-var
-  SQL : String;
-  Query : TSQLite3Query;
+procedure TSQLite3Builder.EndTransaction (ATransactionName : String);
 begin
   if ATransactionName <> '' then
-  begin
-    SQL := 'RELEASE SAVEPOINT ' + ATransactionName + ';';
-  end else
-  begin
-    SQL := 'COMMIT TRANSACTION;';
-  end;
-
-  Query := TSQLite3Query.Create(@FErrorsStack, @FHandle, SQL,
-    [SQLITE_PREPARE_NORMALIZE]);
-  Query.Run;
-  FreeAndNil(Query);
+    Execute('RELEASE SAVEPOINT ' + ATransactionName + ';');
+  Execute('COMMIT TRANSACTION;');
 end;
 
-procedure TSQLite3Builder.RollbackTransaction (ATransactionName : String = '');
-var
-  SQL : String;
-  Query : TSQLite3Query;
+procedure TSQLite3Builder.RollbackTransaction (ATransactionName : String);
 begin
-  SQL := 'ROLLBACK TRANSACTION ';
-
-  if ATransactionName <> '' then
-  begin
-    SQL := SQL + 'TO  SAVEPOINT ' + ATransactionName;
-  end;
-  SQL := SQL + ';';
-
-  Query := TSQLite3Query.Create(@FErrorsStack, @FHandle, SQL,
-    [SQLITE_PREPARE_NORMALIZE]);
-  Query.Run;
-  FreeAndNil(Query);
+  Execute('ROLLBACK TRANSACTION;');
 end;
 
 function TSQLite3Builder.LastInsertID : Int64;

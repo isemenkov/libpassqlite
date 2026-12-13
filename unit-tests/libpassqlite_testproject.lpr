@@ -3,14 +3,18 @@ program libpassqlite_testproject;
 {$mode objfpc}{$H+}
 
 uses
-  Interfaces, Forms, GuiTestRunner, database_testcase, builder_testcase,
-  rawbindings_testcase;
+  Classes, consoletestrunner, rawbindings_testcase, database_testcase,
+  builder_testcase, regressions_testcase;
 
-{$R *.res}
+var
+  App : TTestRunner;
 
 begin
-  Application.Initialize;
-  Application.CreateForm(TGuiTestRunner, TestRunner);
-  Application.Run;
+  DefaultFormat := fPlain;
+  DefaultRunAllTests := True;
+  App := TTestRunner.Create(nil);
+  App.Initialize;
+  App.Title := 'libPasSQLite unit tests';
+  App.Run;
+  App.Free;
 end.
-

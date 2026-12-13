@@ -35,11 +35,11 @@ interface
 
 uses
   SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.connection,
-  sqlite3.query;
+  sqlite3.query, sqlite3.owned;
 
 type
   { SQLite3 database }
-  TSQLite3Database = class
+  TSQLite3Database = class(TSQLite3Owned)
   public 
     type
       TConnectFlag = sqlite3.connection.TSQLite3DatabaseConnection.TConnectFlag;
@@ -52,7 +52,8 @@ type
       [SQLITE_OPEN_CREATE, SQLITE_OPEN_READWRITE]);
     destructor Destroy; override;
 
-    { Create new SQL query. }
+    { Create new SQL query. The query is owned by the database and is freed 
+      with it, free it earlier to release resources. }
     function Query (AQuery : String; AFlags : TPrepareFlags = 
       [SQLITE_PREPARE_NORMALIZE]) : TSQLite3Query;
 
@@ -77,6 +78,8 @@ implementation
 constructor TSQLite3Database.Create (AFilename : String; AFlags : 
   TConnectFlags);
 begin
+  inherited Create(nil);
+  FHandle := nil;
   FErrorsStack := TSQL3LiteErrorsStack.Create;
   FConnection := TSQLite3DatabaseConnection.Create(@FErrorsStack, @FHandle,
     AFilename, AFlags);
@@ -84,6 +87,7 @@ end;
 
 destructor TSQLite3Database.Destroy;
 begin
+  FreeChildren;
   FreeAndNil(FConnection);
   FreeAndNil(FErrorsStack);
   inherited Destroy;
@@ -92,7 +96,8 @@ end;
 function TSQLite3Database.Query (AQuery : String; AFlags : TPrepareFlags) :
   TSQLite3Query;
 begin
-  Result := TSQLite3Query.Create(@FErrorsStack, @FHandle, AQuery, AFlags);
+  Result := TSQLite3Query.Create(@FErrorsStack, @FHandle, AQuery, AFlags,
+    Self);
 end;
 
 function TSQLite3Database.LastInsertID : Int64;

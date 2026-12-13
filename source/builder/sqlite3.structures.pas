@@ -34,7 +34,7 @@ unit sqlite3.structures;
 interface
 
 uses
-  SysUtils, container.list, container.memorybuffer, utils.functor, 
+  SysUtils, Classes, container.list, container.memorybuffer, utils.functor, 
   sqlite3.result_row;
 
 type
@@ -168,8 +168,58 @@ type
       TGroupByList = class
         ({$IFDEF FPC}specialize{$ENDIF} TList<String, 
         {$IFDEF FPC}specialize{$ENDIF} TUnsortableFunctor<String>>);
+  public
+    { Create value item. }
+    class function NewValue (AColumnName : String; AType : TDataType) :
+      TValueItem;
+
+    { Copy whole stream content to the new memory buffer. }
+    class function StreamToBuffer (AStream : TStream) : TMemoryBuffer;
+
+    { Free all buffers in the list. }
+    class procedure FreeBuffers (AList : TMemoryBuffersList);
   end;
 
 implementation
+
+class function TSQLite3Structures.NewValue (AColumnName : String; AType :
+  TDataType) : TValueItem;
+begin
+  Result.Column_Name := AColumnName;
+  Result.Value_Type := AType;
+  Result.Value_Integer := 0;
+  Result.Value_Float := 0;
+  Result.Value_Text := '';
+  Result.Value_BlobBuffer := nil;
+end;
+
+class function TSQLite3Structures.StreamToBuffer (AStream : TStream) :
+  TMemoryBuffer;
+var
+  Size : Int64;
+begin
+  Result := TMemoryBuffer.Create;
+  Size := AStream.Size;
+  if Size <= 0 then
+    Exit;
+
+  try
+    Result.SetBufferDataSize(Size);
+    AStream.Position := 0;
+    AStream.ReadBuffer(Result.GetBufferData^, Size);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+class procedure TSQLite3Structures.FreeBuffers (AList : TMemoryBuffersList);
+var
+  Buffer : TMemoryBuffer;
+begin
+  for Buffer in AList do
+    Buffer.Free;
+  AList.Clear;
+end;
 
 end.

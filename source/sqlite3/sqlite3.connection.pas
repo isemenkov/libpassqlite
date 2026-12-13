@@ -34,7 +34,7 @@ unit sqlite3.connection;
 interface
 
 uses
-  SysUtils, libpassqlite, sqlite3.errors_stack, utils.api.cstring;
+  SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.text;
 
 type
   { SQLite3 database connection. }
@@ -90,7 +90,6 @@ type
   private
     FErrorStack : PSQL3LiteErrorsStack;
     FHandle : ppsqlite3;
-    FFilename : API.PAnsiStringWrapper;
 
     function PrepareFlags (AFlags : TConnectFlags) : Integer;
   end;
@@ -102,19 +101,20 @@ implementation
 constructor TSQLite3DatabaseConnection.Create (AErrorsStack : 
   PSQL3LiteErrorsStack; AHandle : ppsqlite3; AFilename : String; AFlags :
   TConnectFlags);
+var
+  Filename : RawByteString;
 begin
   FHandle := AHandle;
   FErrorStack := AErrorsStack;
-  FFilename := API.CString.Create(AFilename).ToUniquePAnsiChar;
-
-  FErrorStack^.Push(sqlite3_open_v2(FFilename.Value,
-    FHandle, PrepareFlags(AFlags), nil));
+  Filename := ToSQLiteText(AFilename);
+  FErrorStack^.Push(sqlite3_open_v2(PAnsiChar(Filename), FHandle,
+    PrepareFlags(AFlags), nil));
 end;
 
 destructor TSQLite3DatabaseConnection.Destroy;
 begin
   FErrorStack^.Push(sqlite3_close_v2(FHandle^));
-  FreeAndNil(FFilename);
+  FHandle^ := nil;
   inherited Destroy;
 end;
 

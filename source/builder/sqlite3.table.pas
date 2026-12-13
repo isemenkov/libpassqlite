@@ -36,14 +36,13 @@ interface
 uses
   SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.schema, sqlite3.query,
   sqlite3.result_row, sqlite3.insert, sqlite3.select, sqlite3.update,
-  sqlite3.delete, sqlite3.result{$IFNDEF FPC}, StrUtils{$ENDIF};
+  sqlite3.delete, sqlite3.result, sqlite3.owned{$IFNDEF FPC}, StrUtils{$ENDIF};
 
 type
-  TSQLite3Table = class
+  TSQLite3Table = class(TSQLite3Owned)
   public
     constructor Create (AErrorsStack : PSQL3LiteErrorsStack; ADBHandle : 
-      ppsqlite3; ATableName : String);
-    destructor Destroy; override;
+      ppsqlite3; ATableName : String; AOwner : TSQLite3Owned = nil);
 
     { Create new table. }
     procedure New (ASchema : TSQLite3Schema);
@@ -65,6 +64,9 @@ type
     { Rename table. }
     procedure Rename (ANewName : String);
 
+    { Statement builders below are owned by the table and are freed with it, 
+      free them earlier to release resources. }
+
     { Get select interface. }
     function Select : TSQLite3Select;
 
@@ -79,27 +81,46 @@ type
   private
     procedure CreateTable (ASchema : TSQLite3Schema; AIfNotExists : Boolean);
     procedure DropTable (AIfExists : Boolean);
+    procedure Execute (ASQL : String);
+    function NewQuery (ASQL : String) : TSQLite3Query;
   private
     FErrorsStack : PSQL3LiteErrorsStack;
     FDBHandle : ppsqlite3;
     FTableName : String;
+  public
+    { Table name. }
+    property Name : String read FTableName;
   end;
 
 implementation
 
-{ TSQLite3Builder }
+{ TSQLite3Table }
 
 constructor TSQLite3Table.Create (AErrorsStack : PSQL3LiteErrorsStack; 
-  ADBHandle : ppsqlite3; ATableName : String);
+  ADBHandle : ppsqlite3; ATableName : String; AOwner : TSQLite3Owned);
 begin
+  inherited Create(AOwner);
   FErrorsStack := AErrorsStack;
   FDBHandle := ADBHandle;
   FTableName := ATableName;
 end;
 
-destructor TSQLite3Table.Destroy;
+function TSQLite3Table.NewQuery (ASQL : String) : TSQLite3Query;
 begin
-  inherited Destroy;
+  Result := TSQLite3Query.Create(FErrorsStack, FDBHandle, ASQL,
+    [SQLITE_PREPARE_NORMALIZE]);
+end;
+
+procedure TSQLite3Table.Execute (ASQL : String);
+var
+  Query : TSQLite3Query;
+begin
+  Query := NewQuery(ASQL);
+  try
+    Query.Run;
+  finally
+    Query.Free;
+  end;
 end;
 
 procedure TSQLite3Table.CreateTable (ASchema : TSQLite3Schema; AIfNotExists :
@@ -108,32 +129,30 @@ var
   SQL : String;
   column : TSQLite3Schema.TColumnItem;
   i : Integer;
-  Query : TSQLite3Query;
 begin
-  if not ASchema.Columns.FirstEntry.HasValue then
+  if ASchema.Columns.IsEmpty then
     Exit;
 
   i := 0;
   SQL := 'CREATE TABLE ';
-  
+
   if AIfNotExists then
-    SQL := SQL + ' IF NOT EXISTS ';
+    SQL := SQL + 'IF NOT EXISTS ';
 
   SQL := SQL + FTableName + ' (';
   for column in ASchema.Columns do
   begin
-    { For every column. }
     if i > 0 then
-      SQL := SQL + ',';
+      SQL := SQL + ', ';
 
+    SQL := SQL + column.Column_Name;
     case column.Column_Type of
-      SQLITE_INTEGER : SQL := SQL + column.Column_Name + ' INTEGER';
-      SQLITE_FLOAT   : SQL := SQL + column.Column_Name + ' REAL';    
-      SQLITE_BLOB    : SQL := SQL + column.Column_Name + ' BLOB';  
-      SQLITE_TEXT    : SQL := SQL + column.Column_Name + ' TEXT';
+      SQLITE_INTEGER : SQL := SQL + ' INTEGER';
+      SQLITE_FLOAT   : SQL := SQL + ' REAL';
+      SQLITE_BLOB    : SQL := SQL + ' BLOB';
+      SQLITE_TEXT    : SQL := SQL + ' TEXT';
     end;
 
-    { Add modificators. }
     if column.Option_PrimaryKey then
       SQL := SQL + ' PRIMARY KEY';
 
@@ -150,10 +169,7 @@ begin
   end;
   SQL := SQL + ');';
 
-  Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, SQL,
-    [SQLITE_PREPARE_NORMALIZE]);
-  Query.Run;
-  FreeAndNil(Query);
+  Execute(SQL);
 end;
 
 procedure TSQLite3Table.New (ASchema : TSQLite3Schema);
@@ -168,106 +184,77 @@ end;
 
 function TSQLite3Table.CheckSchema (ASchema : TSQLite3Schema) : Boolean;
 var
-  column : TSQLite3Schema.TColumnsList.TIterator;
+  column : TSQLite3Schema.TColumnItem;
   Query : TSQLite3Query;
+  Iterator : TSQLite3Result.TRowIterator;
   Row : TSQLite3ResultRow;
+  ColumnType : TDataType;
+  TypeName : String;
 begin
-  Query := TSQLite3Query.Create(FErrorsStack, FDBHandle,
-    'PRAGMA table_info(' + FTableName + ')', [SQLITE_PREPARE_NORMALIZE]);
-  column := ASchema.Columns.FirstEntry;
-  
-  Result := True;
-  for Row in Query.Run do
-  begin
-    // Check if has schema entry.
-    if not column.HasValue then
+  Query := NewQuery('PRAGMA table_info(' + FTableName + ');');
+  try
+    Iterator := Query.Run.FirstRow;
+    for column in ASchema.Columns do
     begin
-      Result := False;
-      Break;
-    end;
+      if not Iterator.HasRow then
+        Exit(False);
+      Row := Iterator.Row;
 
-    // Check column name.
-    if Row.GetStringValue('name') <> column.Value.Column_Name then
-    begin
-      Result := False;
-      Break;
-    end;
+      if Row.GetStringValue('name') <> column.Column_Name then
+        Exit(False);
 
-    // Check column type.
-    {$IFDEF FPC}
-    case Row.GetStringValue('type') of
-    {$ELSE}
-    case IndexStr(Row.GetStringValue('type'), ['INTEGER', 'REAL', 'TEXT', 
-      'BLOB']) of
-    {$ENDIF}
-      {$IFDEF FPC}'INTEGER'{$ELSE}0{$ENDIF} : 
-        begin
-          if column.Value.Column_Type <> SQLITE_INTEGER then
-          begin
-            Result := False;
-            Break;
-          end;
-        end;
-      {$IFDEF FPC}'REAL'{$ELSE}1{$ENDIF} : 
-        begin
-          if column.Value.Column_Type <> SQLITE_FLOAT then
-          begin
-            Result := False;
-            Break;
-          end;
-        end;
-      {$IFDEF FPC}'TEXT'{$ELSE}2{$ENDIF} : 
-        begin
-          if column.Value.Column_Type <> SQLITE_TEXT then
-          begin
-            Result := False;
-            Break;
-          end;
-        end;
-      {$IFDEF FPC}'BLOB'{$ELSE}3{$ENDIF} : 
-        begin
-          if column.Value.Column_Type <> SQLITE_BLOB then
-          begin
-            Result := False;
-            Break;
-          end;
-        end;
-    end;
-
-    // Check primary key modifier.
-    if (Row.GetIntegerValue('pk') = 0) and column.Value.Option_PrimaryKey then
-    begin
-      Result := False;
-      Break;
-    end;
-
-    // Check not null modifier.
-    if (Row.GetIntegerValue('notnull') = 0) and column.Value.Option_NotNull then
-    begin
-      if not column.Value.Option_PrimaryKey then
-      begin
-        Result := False;
-        Break;
+      TypeName := UpperCase(Row.GetStringValue('type'));
+      {$IFDEF FPC}
+      case TypeName of
+        'INTEGER' : ColumnType := SQLITE_INTEGER;
+        'REAL'    : ColumnType := SQLITE_FLOAT;
+        'TEXT'    : ColumnType := SQLITE_TEXT;
+        'BLOB'    : ColumnType := SQLITE_BLOB;
+      else
+        ColumnType := SQLITE_NULL;
       end;
+      {$ELSE}
+      case IndexStr(TypeName, ['INTEGER', 'REAL', 'TEXT', 'BLOB']) of
+        0 : ColumnType := SQLITE_INTEGER;
+        1 : ColumnType := SQLITE_FLOAT;
+        2 : ColumnType := SQLITE_TEXT;
+        3 : ColumnType := SQLITE_BLOB;
+      else
+        ColumnType := SQLITE_NULL;
+      end;
+      {$ENDIF}
+
+      if ColumnType <> column.Column_Type then
+        Exit(False);
+
+      if (Row.GetIntegerValue('pk') = 0) and column.Option_PrimaryKey then
+        Exit(False);
+
+      if (Row.GetIntegerValue('notnull') = 0) and column.Option_NotNull and
+         not column.Option_PrimaryKey then
+        Exit(False);
     end;
 
-    column := column.Next;
+    Result := not Iterator.HasRow;
+  finally
+    Query.Free;
   end;
 end;
 
 function TSQLite3Table.Exists : Boolean;
 var 
-  Query : TSQLite3Select;
-  Row : TSQLite3ResultRow;
+  Query : TSQLite3Query;
+  Iterator : TSQLite3Result.TRowIterator;
 begin
-  Query := TSQLite3Select.Create(FErrorsStack, FDBHandle, 'sqlite_master');
-  Row := Query.Field('count(*)').Where('type', 'table')
-    .Where('name', FTableName)
-    .Get
-    .FirstRow
-    .Row;
-
-  Result := (Row.GetIntegerValue(0) > 0);
+  Query := NewQuery('SELECT count(*) FROM sqlite_master WHERE type = ''table'' '
+    + 'AND name = ?;');
+  try
+    Query.Bind(1, FTableName);
+    Iterator := Query.Run.FirstRow;
+    Result := Iterator.HasRow and (Iterator.Row.GetIntegerValue(0) > 0);
+  finally
+    Query.Free;
+  end;
 end;
 
 function TSQLite3Table.HasColumn (AColumnName : String) : Boolean;
@@ -275,34 +262,32 @@ var
   Query : TSQLite3Query;
   Row : TSQLite3ResultRow;
 begin
-  Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, 
-    'PRAGMA table_info(' + FTableName + ');', [SQLITE_PREPARE_NORMALIZE]);
-  
   Result := False;
-  for Row in Query.Run do
-  begin
-    if Row.GetStringValue('name') = AColumnName then
-    begin  
-      Result := True;
-      Break;
+  Query := NewQuery('PRAGMA table_info(' + FTableName + ');');
+  try
+    for Row in Query.Run do
+    begin
+      if Row.GetStringValue('name') = AColumnName then
+      begin  
+        Result := True;
+        Break;
+      end;
     end;
-  end; 
+  finally
+    Query.Free;
+  end;
 end;
 
 procedure TSQLite3Table.DropTable (AIfExists : Boolean);
 var
   SQL : String;
-  Query : TSQLite3Query;
 begin
   SQL := 'DROP TABLE ';
-  
-  if AIfExists then
-    SQL := SQL + ' IF EXISTS ';
 
-  SQL := SQL + FTableName + ';';
-  Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, SQL,
-    [SQLITE_PREPARE_NORMALIZE]);
-  FreeAndNil(Query);
+  if AIfExists then
+    SQL := SQL + 'IF EXISTS ';
+
+  Execute(SQL + FTableName + ';');
 end;
 
 procedure TSQLite3Table.Drop;
@@ -316,34 +301,29 @@ begin
 end;
 
 procedure TSQLite3Table.Rename (ANewName : String);
-var
-  SQL : String;
-  Query : TSQLite3Query;
 begin
-  SQL := 'ALTER TABLE ' + FTableName + ' RENAME TO ' + ANewName + ';';
-  Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, SQL,
-    [SQLITE_PREPARE_NORMALIZE]);
-  FreeAndNil(Query);
+  Execute('ALTER TABLE ' + FTableName + ' RENAME TO ' + ANewName + ';');
+  FTableName := ANewName;
 end;
 
 function TSQLite3Table.Select : TSQLite3Select;
 begin
-  Result := TSQLite3Select.Create(FErrorsStack, FDBHandle, FTableName);
+  Result := TSQLite3Select.Create(FErrorsStack, FDBHandle, FTableName, Self);
 end;
 
 function TSQLite3Table.Insert : TSQLite3Insert;
 begin
-  Result := TSQLite3Insert.Create(FErrorsStack, FDBHandle, FTableName);
+  Result := TSQLite3Insert.Create(FErrorsStack, FDBHandle, FTableName, Self);
 end;
 
 function TSQLite3Table.Update : TSQLite3Update;
 begin
-  Result := TSQLite3Update.Create(FErrorsStack, FDBHandle, FTableName);
+  Result := TSQLite3Update.Create(FErrorsStack, FDBHandle, FTableName, Self);
 end;
 
 function TSQLite3Table.Delete : TSQLite3Delete;
 begin
-  Result := TSQLite3Delete.Create(FErrorsStack, FDBHandle, FTableName);
+  Result := TSQLite3Delete.Create(FErrorsStack, FDBHandle, FTableName, Self);
 end;
 
 end.

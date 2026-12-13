@@ -34,19 +34,19 @@ unit sqlite3.update;
 interface
 
 uses
-  SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.query,
+  SysUtils, libpassqlite, sqlite3.owned, sqlite3.errors_stack, sqlite3.query,
   sqlite3.structures, sqlite3.where, sqlite3.result_row, Classes,
   container.memorybuffer;
 
 type
-  TSQLite3Update = class
+  TSQLite3Update = class(TSQLite3Owned)
   public
     type
       TWhereComparisonOperator
         = sqlite3.structures.TSQLite3Structures.TWhereComparisonOperator;
   public
     constructor Create (AErrorsStack : PSQL3LiteErrorsStack; ADBHandle :
-      ppsqlite3; ATableName : String);
+      ppsqlite3; ATableName : String; AOwner : TSQLite3Owned = nil);
     destructor Destroy; override;
 
     { Add update field to list. }
@@ -121,6 +121,7 @@ type
     FDBHandle : ppsqlite3;
     FTableName : String;
     FUpdatesFieldsList : TSQLite3Structures.TUpdatesFieldsList;
+    FMemoryBuffersList : TSQLite3Structures.TMemoryBuffersList;
     FWhereFragment : TSQLite3Where;
   end;
 
@@ -129,17 +130,21 @@ implementation
 { TSQLite3Update }
 
 constructor TSQLite3Update.Create (AErrorsStack : PSQL3LiteErrorsStack; 
-  ADBHandle : ppsqlite3; ATableName : String);
+  ADBHandle : ppsqlite3; ATableName : String; AOwner : TSQLite3Owned);
 begin
+  inherited Create(AOwner);
   FErrorsStack := AErrorsStack;
   FDBHandle := ADBHandle;
   FTableName := ATableName;
   FUpdatesFieldsList := TSQLite3Structures.TUpdatesFieldsList.Create;
+  FMemoryBuffersList := TSQLite3Structures.TMemoryBuffersList.Create;
   FWhereFragment := TSQLite3Where.Create;
 end;
 
 destructor TSQLite3Update.Destroy;
 begin
+  TSQLite3Structures.FreeBuffers(FMemoryBuffersList);
+  FreeAndNil(FMemoryBuffersList);
   FreeAndNil(FUpdatesFieldsList);
   FreeAndNil(FWhereFragment);
   inherited Destroy;
@@ -216,11 +221,9 @@ function TSQLite3Update.Value (AColumnName : String; AValue : TStream) :
   TSQLite3Update;
 var
   item : TSQLite3Structures.TUpdateItem;
-  ptr : Pointer;
 begin
-  item.Value.Value_BlobBuffer := TMemoryBuffer.Create;
-  ptr := item.Value.Value_BlobBuffer.GetAppendBuffer(AValue.Size);
-  AValue.Read(ptr, AValue.Size);
+  item.Value.Value_BlobBuffer := TSQLite3Structures.StreamToBuffer(AValue);
+  FMemoryBuffersList.Append(item.Value.Value_BlobBuffer);
 
   item.Column_Name := AColumnName;
   item.Value.Column_Name := '';
@@ -436,7 +439,7 @@ var
   update_item : TSQLite3Structures.TUpdateItem;
   i : Integer;
 begin
-  if not FUpdatesFieldsList.FirstEntry.HasValue then
+  if FUpdatesFieldsList.IsEmpty then
     Exit('');
 
   i := 0;
@@ -464,7 +467,7 @@ var
   update_item : TSQLite3Structures.TUpdateItem;
   i : Integer;
 begin
-  if not FUpdatesFieldsList.FirstEntry.HasValue then
+  if FUpdatesFieldsList.IsEmpty then
     Exit(AIndex);
 
   i := AIndex;
@@ -488,17 +491,22 @@ end;
 
 function TSQLite3Update.Get : Integer;
 var
+  SQL : String;
   Query : TSQLite3Query;
 begin
-  Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, PrepareQuery,
+  SQL := PrepareQuery;
+  if SQL = '' then
+    Exit(0);
+
+  Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, SQL,
     [SQLITE_PREPARE_NORMALIZE]);
-
-  BindQueryData(Query, 1);
-
-  { Run SQL query. }
-  Query.Run;
-  Result := sqlite3_changes(FDBHandle^);
-  FreeAndNil(Query);
+  try
+    BindQueryData(Query, 1);
+    Query.Run;
+    Result := sqlite3_changes(FDBHandle^);
+  finally
+    Query.Free;
+  end;
 end;
 
 end.

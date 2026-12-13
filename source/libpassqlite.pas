@@ -2469,77 +2469,76 @@ type
 
   { Callbacks. }
   sqlite3_callback = function(pArg : Pointer; nCol : Integer; azVals : PPChar;
-    azCols : PPChar) : Integer of object; cdecl;
-  sqlite3_syscall_ptr = procedure of object; cdecl;
-  sqlite3_destructor_type = procedure (ptr : Pointer) of object; cdecl;
+    azCols : PPChar) : Integer; cdecl;
+  sqlite3_syscall_ptr = procedure; cdecl;
+  sqlite3_destructor_type = procedure (ptr : Pointer); cdecl;
 
   fts5_extension_function = procedure (const pApi : pFts5ExtensionApi; pFts :
     pFts5Context; pCtx : psqlite3_context; nVal : Integer; apVal : 
-    ppsqlite3_value) of object; cdecl;
+    ppsqlite3_value); cdecl;
 
-  xBusy_callback = function (ptr : Pointer; invoked : Integer) : Integer of 
-    object; cdecl;
+  xBusy_callback = function (ptr : Pointer; invoked : Integer) : Integer; cdecl;
   xAuth_callback = function (pAuthArg : Pointer; action_code : Integer; 
     const zArg1 : PAnsiChar; const zArg2 : PAnsiChar; const zArg3 : PAnsiChar;
-    const zArg4 : PAnsiChar) : Integer of object; cdecl;
-  xTrace_callback = procedure (statement : Pointer; const text : PAnsiChar) of
-    object; cdecl;
+    const zArg4 : PAnsiChar) : Integer; cdecl;
+  xTrace_callback = procedure (statement : Pointer; const text : PAnsiChar);
+    cdecl;
   xProfile_callback = procedure (statement : Pointer; const text : PAnsiChar;
-    estimate : sqlite3_uint64) of object; cdecl;
+    estimate : sqlite3_uint64); cdecl;
   xCallback_callback = function (invoked : Cardinal; context : Pointer; depend1
-    : Pointer; depend2 : Pointer) : Integer of object; cdecl;
-  xProgress_callback = function (pArg : Pointer) : Integer of object; cdecl;
-  xDel_callback = procedure (pPtr : Pointer) of object; cdecl;
-  xDestructor_callback = procedure (pPtr : Pointer) of object; cdecl;
+    : Pointer; depend2 : Pointer) : Integer; cdecl;
+  xProgress_callback = function (pArg : Pointer) : Integer; cdecl;
+  xDel_callback = procedure (pPtr : Pointer); cdecl;
+  xDestructor_callback = procedure (pPtr : Pointer); cdecl;
   xFunc_callback = procedure (context : psqlite3_context; argc : Integer; argv : 
-    ppsqlite3_value) of object; cdecl;
+    ppsqlite3_value); cdecl;
   xStep_callback = procedure (context : psqlite3_context; argc : Integer; argv :
-    ppsqlite3_value) of object; cdecl;
-  xFinal_callback = procedure (context : psqlite3_context) of object; cdecl;
-  xDestroy_callback = procedure (ptr : Pointer) of object; cdecl;
-  xValue_callback = procedure (context : psqlite3_context) of object; cdecl;
+    ppsqlite3_value); cdecl;
+  xFinal_callback = procedure (context : psqlite3_context); cdecl;
+  xDestroy_callback = procedure (ptr : Pointer); cdecl;
+  xValue_callback = procedure (context : psqlite3_context); cdecl;
   xInverse_callback = procedure (context : psqlite3_context; argc : Integer;
-    argv : ppsqlite3_value) of object; cdecl;
-  xDelete_callback = procedure (ptr : Pointer) of object; cdecl;
+    argv : ppsqlite3_value); cdecl;
+  xDelete_callback = procedure (ptr : Pointer); cdecl;
   xCompare_callback = function (pArg : Pointer; nBytes1 : Integer; 
     const eTextRep1 : Pointer; nBytes2 : Integer; const eTextRep2 : Pointer) :
-    Integer of object; cdecl;
+    Integer; cdecl;
   xCollNeeded_callback = procedure (pArg : Pointer; db : psqlite3; eTextRep :
-    Integer; const collation_name : PAnsiChar) of object; cdecl;
+    Integer; const collation_name : PAnsiChar); cdecl;
   xCollNeeded16_callback = procedure (pArg : Pointer; db : psqlite3; eTextRep :
-    Integer; const collation_name : Pointer) of object; cdecl;
-  xCallbackHook_callback = function (pArg : Pointer) : Integer of object; cdecl;
+    Integer; const collation_name : Pointer); cdecl;
+  xCallbackHook_callback = function (pArg : Pointer) : Integer; cdecl;
   xCallbackUpdateHook_callback = procedure (pArg : Pointer; invoked : Integer;
-    database_name : PAnsiChar; table_name : PAnsiChar; rowid : sqlite3_int64) of
-    object; cdecl;
+    database_name : PAnsiChar; table_name : PAnsiChar; rowid : sqlite3_int64);
+    cdecl;
   xEntryPoint_callback = function (db : psqlite3; const pzErrMgs : PPChar; 
-    const pThunk : psqlite3_api_routines) : Integer of object; cdecl;
-  xNotify_callback = procedure (apArg : PPointer; nArg : Integer) of object;
+    const pThunk : psqlite3_api_routines) : Integer; cdecl;
+  xNotify_callback = procedure (apArg : PPointer; nArg : Integer);
     cdecl;
   xWalCallback_callback = function (pWalArg : Pointer; db : psqlite3; 
-    const zDbName : PAnsiChar; nEntry : Integer) : Integer of object; cdecl;
+    const zDbName : PAnsiChar; nEntry : Integer) : Integer; cdecl;
   xPreUpdate_callback = procedure (pCtx : Pointer; db : psqlite3; op : Integer;
     const zDb : PAnsiChar; const zName : PAnsiChar; iKey1 : sqlite3_int64;
-    iKey2 : sqlite3_int64) of object; cdecl;
+    iKey2 : sqlite3_int64); cdecl;
   xGeom_callback = function (pInfo : psqlite3_rtree_geometry; nCoord : Integer;
-    aCoord : psqlite3_rtree_dbl; eWithin : PInteger) : Integer of object; cdecl;
-  xFilter_callback = function (pCtx : Pointer; const zTab : PAnsiChar) : Integer
-    of object; cdecl;
+    aCoord : psqlite3_rtree_dbl; eWithin : PInteger) : Integer; cdecl;
+  xFilter_callback = function (pCtx : Pointer; const zTab : PAnsiChar) : Integer;
+    cdecl;
   xConflict_callback = function (pCtx : Pointer; eConflict : Integer; p :
-    psqlite3_changeset_iter) : Integer of object; cdecl;
+    psqlite3_changeset_iter) : Integer; cdecl;
   xInput_callback = function (pIn : Pointer; pData : Pointer; pnData : PInteger)
-    : Integer of object; cdecl;
+    : Integer; cdecl;
   xInputA_callback = function (pIn : Pointer; pData : Pointer; pnData : PInteger)
-    : Integer of object; cdecl;
+    : Integer; cdecl;
   xInputB_callback = function (pIn : Pointer; pData : Pointer; pnData : PInteger)
-    : Integer of object; cdecl;
+    : Integer; cdecl;
   xOutput_callback = function (pOut : Pointer; const pData : Pointer; nData :
-    Integer) : Integer of object; cdecl;
+    Integer) : Integer; cdecl;
   xToken_callback = function (pCtx : Pointer; tflags : Integer; const pToken :
-    PAnsiChar; nToken : Integer; iStart : Integer; iEnd : Integer) : Integer of
-    object; cdecl;
+    PAnsiChar; nToken : Integer; iStart : Integer; iEnd : Integer) : Integer;
+    cdecl;
   xCallback_fts5extension_callback = function (const pApi : pFts5ExtensionApi;
-    pContext : pFts5Context; ptr : Pointer) : Integer of object; cdecl;
+    pContext : pFts5Context; ptr : Pointer) : Integer; cdecl;
 
   { Each open SQLite database is represented by a pointer to an instance of the 
     opaque structure named "sqlite3". It is useful to think of an sqlite3 

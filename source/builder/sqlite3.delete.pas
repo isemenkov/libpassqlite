@@ -34,18 +34,18 @@ unit sqlite3.delete;
 interface
 
 uses
-  SysUtils, libpassqlite, sqlite3.errors_stack, sqlite3.query,
+  SysUtils, libpassqlite, sqlite3.owned, sqlite3.errors_stack, sqlite3.query,
   sqlite3.structures, sqlite3.where;
 
 type
-  TSQLite3Delete = class
+  TSQLite3Delete = class(TSQLite3Owned)
   public
     type
       TWhereComparisonOperator
         = sqlite3.structures.TSQLite3Structures.TWhereComparisonOperator;
   public
     constructor Create (AErrorsStack : PSQL3LiteErrorsStack; ADBHandle :
-      ppsqlite3; ATableName : String);
+      ppsqlite3; ATableName : String; AOwner : TSQLite3Owned = nil);
     destructor Destroy; override;
 
     { Add where clause. }
@@ -113,8 +113,9 @@ implementation
 { TSQLite3Delete }
 
 constructor TSQLite3Delete.Create (AErrorsStack : PSQL3LiteErrorsStack; 
-  ADBHandle : ppsqlite3; ATableName : String);
+  ADBHandle : ppsqlite3; ATableName : String; AOwner : TSQLite3Owned);
 begin
+  inherited Create(AOwner);
   FErrorsStack := AErrorsStack;
   FDBHandle := ADBHandle;
   FTableName := ATableName;
@@ -328,12 +329,13 @@ var
 begin
   Query := TSQLite3Query.Create(FErrorsStack, FDBHandle, PrepareQuery,
     [SQLITE_PREPARE_NORMALIZE]);
-  BindQuery(Query, 1);
-  
-  { Run SQL query. }
-  Query.Run;
-  Result := sqlite3_changes(FDBHandle^);
-  FreeAndNil(Query);
+  try
+    BindQuery(Query, 1);
+    Query.Run;
+    Result := sqlite3_changes(FDBHandle^);
+  finally
+    Query.Free;
+  end;
 end;
 
 end.
